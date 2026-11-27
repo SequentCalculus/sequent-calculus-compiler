@@ -1,6 +1,6 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-use axcut::syntax::{Def, Statement};
+use axcut::syntax::{Def, ID, Identifier, Statement::{self, Literal}, names::fresh_identifier};
 
 pub mod program;
 
@@ -24,7 +24,7 @@ impl Budget {
 }
 
 struct DefInfo {
-    def: Def,
+    index: usize,
     len: i32
 }
 
@@ -51,5 +51,42 @@ impl Length for Statement {
             Statement::PrintI64(print) => 1 + print.next.len(),
             Statement::Call(_) | Statement::Exit(_) | Statement::Invoke(_) => 1
         }
+    }
+}
+
+trait UniquifyBoundVars {
+    fn uniquify_bound_vars(self, renaming: &mut HashMap<Identifier, Identifier>, max_id: &mut usize) -> Self;
+}
+
+fn apply_renaming(to_rename: Vec<&mut Identifier>, renaming: &HashMap<Identifier, Identifier>) {
+    
+}
+
+impl UniquifyBoundVars for Statement {
+    fn uniquify_bound_vars(self, renaming: &mut HashMap<Identifier, Identifier>, max_id: &mut usize) -> Statement {
+        match self {
+            Statement::Literal(mut lit) => {
+                let fresh = fresh_identifier(max_id, &lit.var.name);
+                renaming.insert(lit.var.clone(), fresh.clone());
+                lit.var = fresh;
+                lit.next = lit.next.uniquify_bound_vars(renaming, max_id);
+                lit.into()
+            }
+            Statement::Let(mut l) => {
+                let fresh = fresh_identifier(max_id, &l.var.name);
+                renaming.insert(l.var.clone(), fresh.clone());
+                l.var = fresh;
+                apply_renaming(l.args.iter_vars_mut().collect(), renaming);
+                l.next = l.next.uniquify_bound_vars(renaming, max_id);
+                l.into()
+            }
+            _ => unimplemented!()
+        }
+    }
+}
+
+impl UniquifyBoundVars for Rc<Statement> {
+    fn uniquify_bound_vars(self, renaming: &mut HashMap<Identifier, Identifier>, max_id: &mut usize) -> Rc<Statement> {
+        Rc::new(Rc::unwrap_or_clone(self).uniquify_bound_vars(renaming, max_id))
     }
 }

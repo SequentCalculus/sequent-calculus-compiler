@@ -1,21 +1,27 @@
 use axcut::{syntax::{Def, ID, Identifier, Prog, Statement}, traits::substitution::Subst};
 use std::{collections::{HashMap, VecDeque}, rc::Rc};
 
-use super::{Budget, DefInfo, Length};
+use super::{Budget, DefInfo, Length, UniquifyBoundVars};
 
 // TODO: check if make_mut clones here
 // TODO: one statement def call cycles :(
 // TODO: uniquify body when inlining, as unique idents are an invariant
-fn inline_bfs(def_map: &mut HashMap<Identifier, DefInfo>, mut queue: VecDeque<(&mut Statement, Budget)>) {
+fn inline_bfs(defs: &Vec<Def>, def_map: &HashMap<Identifier, DefInfo>, max_id: &mut usize) -> Vec<Def> {
+    // TODO: This line makes the pass do way more work
+    let mut queue_defs = defs.clone();
+    let mut queue: VecDeque<(&mut Statement, Budget)> =
+        queue_defs.iter_mut().map(|d| (&mut d.body, Budget::new(1000))).collect();
     while let Some((stmt, budget)) = queue.pop_front() {
         match stmt {
             Statement::Call(call) => {
-                let callee = def_map.get(&call.label).unwrap();
-                if callee.len <= budget.get() {
+                let callee_info = def_map.get(&call.label).unwrap();
+                let callee = defs[callee_info.index].clone();
+                if callee_info.len <= budget.get() {
                     let arg_iter = call.args.bindings.iter().map(|a| a.var.clone());
-                    let param_id_iter = callee.def.context.bindings.iter().map(|p| p.var.id);
+                    let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
                     let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
-                    *stmt = callee.def.body.clone().subst_sim(&subst);
+                    let subst_body = callee.body.subst_sim(&subst); 
+                    *stmt = subst_body.uniquify_bound_vars(&mut HashMap::new(), max_id);
                     queue.push_back((stmt, budget));
                 }
             },
@@ -70,28 +76,20 @@ fn inline_bfs(def_map: &mut HashMap<Identifier, DefInfo>, mut queue: VecDeque<(&
             Statement::Invoke(_) | Statement::Exit(_) => {}
         }
     }
+
+    queue_defs
 }
 
 /// Inlines into definitions up to a certain size limit
 pub fn inline(prog: &mut Prog) {
-    prog.use_defs(|defs| {
-        let original_order: HashMap<Identifier, usize> =
-            defs.iter().enumerate()
-            .map(|(i, d)| (d.name.clone(), i))
-            .collect();
-
+    prog.use_defs_and_max_id(|defs, mut max_id| {
         let mut def_map: HashMap<Identifier, DefInfo> = HashMap::with_capacity(defs.len());
-        def_map.extend(defs.into_iter().map(|def| {
+        def_map.extend(defs.iter().enumerate().map(|(i, def)| {
             let len = def.body.len();
-            (def.name.clone(), DefInfo { def, len })
+            (def.name.clone(), DefInfo { index: i, len })
         }));
 
-        let mut defs_for_queue: Vec<Def> = def_map.values().map(|di| &di.def).cloned().collect();
-        let queue: VecDeque<(&mut Statement, Budget)> =
-            defs_for_queue.iter_mut().map(|d| (&mut d.body, Budget::new(1000))).collect();
-
-        inline_bfs(&mut def_map, queue);
-        defs_for_queue.sort_unstable_by_key(|d| original_order[&d.name]);
-        defs_for_queue
+        let inlined_defs = inline_bfs(&defs, &def_map, &mut max_id);
+        (inlined_defs, max_id)
     });
 }
