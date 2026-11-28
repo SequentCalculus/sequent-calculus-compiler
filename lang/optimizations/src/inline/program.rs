@@ -3,11 +3,9 @@ use std::{collections::{HashMap, VecDeque}, rc::Rc};
 
 use super::{Budget, DefInfo, Length, UniquifyBoundVars};
 
-// TODO: check if make_mut clones here
 // TODO: one statement def call cycles :(
-// TODO: uniquify body when inlining, as unique idents are an invariant
 fn inline_bfs(defs: &Vec<Def>, def_map: &HashMap<Identifier, DefInfo>, max_id: &mut usize) -> Vec<Def> {
-    // TODO: This line makes the pass do way more work
+    //! This makes the pass do way more work
     let mut queue_defs = defs.clone();
     let mut queue: VecDeque<(&mut Statement, Budget)> =
         queue_defs.iter_mut().map(|d| (&mut d.body, Budget::new(1000))).collect();
