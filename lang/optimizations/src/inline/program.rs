@@ -1,19 +1,54 @@
 use axcut::{syntax::{Def, ID, Identifier, Prog, Statement}, traits::substitution::Subst};
-use std::{collections::{HashMap, VecDeque}, rc::Rc};
+use std::{collections::{HashMap, HashSet, VecDeque}, rc::Rc};
 
-use super::{Budget, DefInfo, Length, UniquifyBoundVars};
+use super::{Budget, DefWithLen, Length, uniquify_bound_vars::UniquifyBoundVars};
 
-// TODO: one statement def call cycles :(
-fn inline_bfs(defs: &Vec<Def>, def_map: &HashMap<Identifier, DefInfo>, max_id: &mut usize) -> Vec<Def> {
-    //! This makes the pass do way more work
+/// Inlines into definitions up to a certain size limit
+pub fn inline(prog: &mut Prog) {
+    prog.use_defs_and_max_id(|defs, mut max_id| {
+        let mut def_map: HashMap<Identifier, DefWithLen> = HashMap::with_capacity(defs.len());
+        def_map.extend(defs.iter().enumerate().map(|(i, def)| {
+            let len = def.body.len();
+            (def.name.clone(), DefWithLen { index: i, len })
+        }));
+
+        let inlined_defs = inline_bfs(&defs, &def_map, &mut max_id);
+        (inlined_defs, max_id)
+    });
+}
+
+fn inline_bfs(defs: &Vec<Def>, def_map: &HashMap<Identifier, DefWithLen>, max_id: &mut usize) -> Vec<Def> {
+    //! This makes the pass do way more work (and renders BFS useless)
     let mut queue_defs = defs.clone();
     let mut queue: VecDeque<(&mut Statement, Budget)> =
         queue_defs.iter_mut().map(|d| (&mut d.body, Budget::new(1000))).collect();
     while let Some((stmt, budget)) = queue.pop_front() {
+        if budget.get() <= 0 {
+            break;
+        }
         match stmt {
             Statement::Call(call) => {
-                let callee_info = def_map.get(&call.label).unwrap();
-                let callee = defs[callee_info.index].clone();
+                let mut callee_info;
+                let mut callee;
+                let mut visited: HashSet<ID> = HashSet::new();
+                // Special case: A circular chain of calls, which would never decrease the budget
+                loop {
+                    visited.insert(call.label.id);
+                    callee_info = def_map.get(&call.label).unwrap();
+                    callee = defs[callee_info.index].clone();
+                    let Statement::Call(chain_call) = &callee.body else {
+                        break;
+                    };
+                    if visited.contains(&chain_call.label.id) {
+                        budget.remaining.replace(0);
+                        break;
+                    }
+                    let arg_iter = chain_call.args.bindings.iter().map(|a| a.var.clone());
+                    let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
+                    let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
+                    *call = chain_call.clone().subst_sim(&subst);
+                }
+                
                 if callee_info.len <= budget.get() {
                     let arg_iter = call.args.bindings.iter().map(|a| a.var.clone());
                     let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
@@ -76,18 +111,4 @@ fn inline_bfs(defs: &Vec<Def>, def_map: &HashMap<Identifier, DefInfo>, max_id: &
     }
 
     queue_defs
-}
-
-/// Inlines into definitions up to a certain size limit
-pub fn inline(prog: &mut Prog) {
-    prog.use_defs_and_max_id(|defs, mut max_id| {
-        let mut def_map: HashMap<Identifier, DefInfo> = HashMap::with_capacity(defs.len());
-        def_map.extend(defs.iter().enumerate().map(|(i, def)| {
-            let len = def.body.len();
-            (def.name.clone(), DefInfo { index: i, len })
-        }));
-
-        let inlined_defs = inline_bfs(&defs, &def_map, &mut max_id);
-        (inlined_defs, max_id)
-    });
 }
