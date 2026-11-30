@@ -38,6 +38,9 @@ pub fn load_end_to_end_tests(path: &str) -> Result<Vec<EndToEndTest>, Error> {
             continue;
         }
         let test = EndToEndTest::from_dir(path)?;
+        let mut no_opt_test = test.clone();
+        no_opt_test.config.test_args.push(String::from("no-opt"));
+        tests.push(no_opt_test);
         tests.push(test);
     }
     Ok(tests)

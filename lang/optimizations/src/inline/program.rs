@@ -1,9 +1,8 @@
 use axcut::{syntax::{Def, ID, Identifier, Prog, Statement}, traits::substitution::Subst};
 use std::{collections::{HashMap, HashSet, VecDeque}, rc::Rc};
 
-use super::{Budget, DefWithLen, Length, uniquify_bound_vars::UniquifyBoundVars};
+use super::{Budget, length::{DefWithLen, Length}, uniquify_bound_vars::UniquifyBoundVars};
 
-/// Inlines into definitions up to a certain size limit
 pub fn inline(prog: &mut Prog) {
     prog.use_defs_and_max_id(|defs, mut max_id| {
         let mut def_map: HashMap<Identifier, DefWithLen> = HashMap::with_capacity(defs.len());
@@ -17,11 +16,13 @@ pub fn inline(prog: &mut Prog) {
     });
 }
 
+/// Inlines into definitions up to a certain size limit using BFS
 fn inline_bfs(defs: &Vec<Def>, def_map: &HashMap<Identifier, DefWithLen>, max_id: &mut usize) -> Vec<Def> {
-    //! This makes the pass do way more work (and renders BFS useless)
+    //! This makes the pass do way more work
     let mut queue_defs = defs.clone();
+    let size_limit = 1000;
     let mut queue: VecDeque<(&mut Statement, Budget)> =
-        queue_defs.iter_mut().map(|d| (&mut d.body, Budget::new(1000))).collect();
+        queue_defs.iter_mut().map(|d| (&mut d.body, Budget::new(size_limit))).collect();
     while let Some((stmt, budget)) = queue.pop_front() {
         if budget.get() <= 0 {
             break;

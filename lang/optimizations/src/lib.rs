@@ -14,7 +14,8 @@ pub enum OptMode {
     Normal(u64),
     InlineOnly,
     EliminateOnly,
-    DeadCodeOnly
+    DeadCodeOnly,
+    None
 }
 
 pub fn optimize(prog: &mut Prog, mode: &OptMode) {
@@ -23,12 +24,13 @@ pub fn optimize(prog: &mut Prog, mode: &OptMode) {
             // TODO: what is a good order of these passes?
             for _run in 0..*passes {
                 dead_code(prog);
-                inline(prog);
                 eliminate(prog);
+                inline(prog);
             }
         }
         OptMode::EliminateOnly => eliminate(prog),
         OptMode::InlineOnly => inline(prog),
         OptMode::DeadCodeOnly => dead_code(prog),
+        OptMode::None => {}
     }
 }
