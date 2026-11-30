@@ -7,6 +7,8 @@ use printer::*;
 
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::inference::{TypeInference, TypeInferenceState};
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
 use std::{collections::HashSet, rc::Rc};
@@ -29,7 +31,7 @@ pub struct Let {
     /// The bound variable
     pub variable: Var,
     /// The (annotated) type of the bound term
-    pub var_ty: Ty,
+    pub var_ty: Option<Ty>,
     /// The bound term
     pub bound_term: Rc<Term>,
     /// The term in which the variable for the bound term is in scope
@@ -50,20 +52,33 @@ impl Print for Let {
         cfg: &printer::PrintCfg,
         alloc: &'a printer::Alloc<'a>,
     ) -> printer::Builder<'a> {
-        alloc
-            .keyword(LET)
-            .append(alloc.space())
-            .append(self.variable.print(cfg, alloc))
-            .append(COLON)
-            .append(alloc.space())
-            .append(self.var_ty.print(cfg, alloc))
-            .append(alloc.space())
-            .append(EQ)
-            .append(alloc.space())
-            .append(self.bound_term.print(cfg, alloc).group())
-            .append(SEMI)
-            .append(alloc.hardline())
-            .append(self.in_term.print(cfg, alloc).group())
+        if self.var_ty.is_some() {
+            alloc
+                .keyword(LET)
+                .append(alloc.space())
+                .append(self.variable.print(cfg, alloc))
+                .append(COLON)
+                .append(alloc.space())
+                .append(self.var_ty.print(cfg, alloc))
+                .append(alloc.space())
+                .append(EQ)
+                .append(alloc.space())
+                .append(self.bound_term.print(cfg, alloc).group())
+                .append(SEMI)
+                .append(alloc.hardline())
+                .append(self.in_term.print(cfg, alloc).group())
+        } else {
+            alloc
+                .keyword(LET)
+                .append(alloc.space())
+                .append(self.variable.print(cfg, alloc))
+                .append(EQ)
+                .append(alloc.space())
+                .append(self.bound_term.print(cfg, alloc).group())
+                .append(SEMI)
+                .append(alloc.hardline())
+                .append(self.in_term.print(cfg, alloc).group())
+        }
     }
 }
 
@@ -73,22 +88,52 @@ impl From<Let> for Term {
     }
 }
 
-impl Check for Let {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for Let {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        self.var_ty.check(&Some(self.span), symbol_table)?;
-        self.bound_term = self.bound_term.check(symbol_table, context, &self.var_ty)?;
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        self.ty = Some(expected_ty.clone());
+
+        // if the bound term has an annotation it is used, else a type variable is substituted
+        let bound_term_type = match &self.var_ty {
+            Some(ty) => {
+                ty.check(&Some(self.span), &mut state.symbol_table)?;
+                ty.clone()
+            }
+            None => {
+                let new_ty = state.fresh_names.fresh_ty_var();
+                self.var_ty = Some(new_ty.clone());
+                new_ty
+            }
+        };
+
+        self.bound_term
+            .collect_constraints(state, context, bound_term_type.clone())?;
 
         let mut new_context = context.clone();
-        new_context.add_var(&self.variable, self.var_ty.clone());
-        self.in_term = self.in_term.check(symbol_table, &new_context, expected)?;
+        new_context.add_var(&self.variable, bound_term_type);
+        self.in_term
+            .collect_constraints(state, &new_context, expected_ty)?;
 
-        self.ty = Some(expected.clone());
-        Ok(self)
+        Ok(())
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        self.bound_term
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+        self.in_term
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+
+        Ty::insert_inferred_annotation(&mut self.var_ty, self.span, type_vars, symbol_table)?;
+        Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
     }
 }
 
@@ -107,78 +152,87 @@ mod test {
     use crate::parser::fun;
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
-    use crate::test_common::*;
-    use crate::typing::*;
+    use crate::typing::inference::TypeInference;
+    use crate::typing::inference::TypeInferenceState;
+    use crate::typing::inference::VariationalConstraint;
 
     use std::rc::Rc;
 
     #[test]
-    fn check_let1() {
-        let result = Let {
+    fn inference_let() {
+        let mut term = Let {
             span: dummy_span(),
             variable: "x".to_owned(),
-            var_ty: Ty::mk_i64(),
+            var_ty: None,
             bound_term: Rc::new(Lit::mk(2).into()),
             in_term: Rc::new(XVar::mk("x").into()),
             ty: None,
-        }
-        .check(
-            &mut SymbolTable::default(),
-            &TypingContext::default(),
-            &Ty::mk_i64(),
-        )
-        .unwrap();
-        let expected = Let {
-            span: dummy_span(),
-            variable: "x".to_owned(),
-            var_ty: Ty::mk_i64(),
-            bound_term: Rc::new(Lit::mk(2).into()),
-            in_term: Rc::new(
-                XVar {
-                    span: dummy_span(),
-                    ty: Some(Ty::mk_i64()),
-                    var: "x".to_owned(),
-                    chi: Some(Prd),
-                }
-                .into(),
-            ),
-            ty: Some(Ty::mk_i64()),
         };
-        assert_eq!(result, expected)
+
+        let mut state = TypeInferenceState {
+            symbol_table: Default::default(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected = vec![
+            VariationalConstraint::equal(Ty::mk_ty_var("0"), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_ty_var("0")),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected);
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
     }
+
     #[test]
-    fn check_let_fail() {
-        let mut symbol_table = symbol_table_list();
-        let result = Let {
+    fn inference_let_type_annotation() {
+        let mut term = Let {
             span: dummy_span(),
             variable: "x".to_owned(),
-            var_ty: Ty::mk_i64(),
+            var_ty: Some(Ty::mk_i64()),
             bound_term: Rc::new(Lit::mk(2).into()),
-            in_term: Rc::new(
-                Constructor {
-                    span: dummy_span(),
-                    id: "Nil".to_owned(),
-                    type_args: TypeArgs::default(),
-                    args: vec![XVar::mk("x").into()].into(),
-                    ty: None,
-                }
-                .into(),
-            ),
+            in_term: Rc::new(XVar::mk("x").into()),
             ty: None,
-        }
-        .check(
-            &mut symbol_table,
-            &TypingContext::default(),
-            &Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
-        );
-        assert!(result.is_err())
+        };
+
+        let mut state = TypeInferenceState {
+            symbol_table: Default::default(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected = vec![
+            VariationalConstraint::equal(Ty::mk_i64(), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_i64()),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected);
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
     }
 
     fn example() -> Let {
         Let {
             span: dummy_span(),
             variable: "x".to_string(),
-            var_ty: Ty::mk_i64(),
+            var_ty: Some(Ty::mk_i64()),
             bound_term: Rc::new(Term::Lit(Lit::mk(2))),
             in_term: Rc::new(Term::Lit(Lit::mk(4))),
             ty: None,

@@ -1,6 +1,4 @@
 **/target
 *target_scc
 benchmarks/results
-
-.metals
-.vscode
+.vscode/

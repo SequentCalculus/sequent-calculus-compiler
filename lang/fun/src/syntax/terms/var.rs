@@ -5,7 +5,9 @@ use miette::SourceSpan;
 use printer::*;
 
 use crate::syntax::*;
-use crate::traits::*;
+use crate::traits::OptTyped;
+use crate::typing::inference::{TypeInference, TypeInferenceState, VariationalConstraint};
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
 /// This struct defines variables and covariables. It consists of the name of the (co)variable, and
@@ -58,14 +60,13 @@ impl From<XVar> for Term {
     }
 }
 
-impl Check for XVar {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for XVar {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        use Chirality::*;
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
         // Free covariables must only occur in special positions (`goto` and `arguments`)
         // and are thus rejected in all other positions by the `check` function for `XVar`.
         if self.chi == Some(Cns) {
@@ -73,48 +74,94 @@ impl Check for XVar {
         }
 
         let found_ty = context.lookup_var(&self.var, &self.span)?;
-        if let Some(ty) = self.ty {
-            check_equality(&self.span, symbol_table, &ty, &found_ty)?;
+
+        self.ty = Some(expected_ty.clone());
+        self.chi = Some(Prd);
+
+        state
+            .constraints
+            .push(VariationalConstraint::equal(expected_ty, found_ty));
+        Ok(())
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        _world: &World,
+    ) -> Result<(), Error> {
+        Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
+    }
+}
+
+impl XVar {
+    /// This function collects the constraints for a covariable passed as argument to a consumer
+    /// parameter. It looks up the covariable in the context, marks this (co)variable as a
+    /// covariable and returns the type of the covariable.
+    /// - `context` is the typing context of the argument.
+    /// - `state` is the inference state.
+    pub fn collect_covariable_constraints(
+        &mut self,
+        context: &TypingContext,
+        state: &mut TypeInferenceState,
+    ) -> Result<Ty, Error> {
+        if self.chi == Some(Prd) {
+            return Err(Error::ExpectedCovariableGotTerm { span: self.span });
         }
 
-        check_equality(&self.span, symbol_table, expected, &found_ty)?;
+        let found_ty = context.lookup_covar(&self.var, &self.span)?;
+        self.chi = Some(Cns);
 
-        self.ty = Some(expected.clone());
-        self.chi = Some(Prd);
-        Ok(self)
+        if let Some(ty) = &self.ty {
+            state
+                .constraints
+                .push(VariationalConstraint::equal(ty.clone(), found_ty.clone()));
+        } else {
+            let new_type_var = state.fresh_names.fresh_ty_var();
+            self.ty = Some(new_type_var.clone());
+            state
+                .constraints
+                .push(VariationalConstraint::equal(new_type_var, found_ty.clone()));
+        }
+
+        Ok(found_ty)
     }
 }
 
 #[cfg(test)]
 mod test {
-    use crate::syntax::util::dummy_span;
     use crate::syntax::*;
-    use crate::typing::*;
+    use crate::typing::inference::{TypeInference, TypeInferenceState, VariationalConstraint};
 
     #[test]
-    fn check_var() {
+    fn inference_var() {
         let mut ctx = TypingContext::default();
         ctx.add_var("x", Ty::mk_i64());
-        let result = XVar::mk("x")
-            .check(&mut SymbolTable::default(), &ctx, &Ty::mk_i64())
-            .unwrap();
-        let expected = XVar {
-            span: dummy_span(),
-            var: "x".to_owned(),
-            ty: Some(Ty::mk_i64()),
-            chi: Some(Prd),
+
+        let mut state = TypeInferenceState {
+            symbol_table: Default::default(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
         };
-        assert_eq!(result, expected)
-    }
-    #[test]
-    fn check_var_fail() {
-        let mut ctx = TypingContext::default();
-        ctx.add_var("x", Ty::mk_i64());
-        let result = XVar::mk("x").check(
-            &mut SymbolTable::default(),
-            &ctx,
-            &Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
-        );
-        assert!(result.is_err())
+
+        let mut term = XVar::mk("x");
+
+        term.collect_constraints(&mut state, &ctx, Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
+        assert_eq!(
+            result,
+            vec![VariationalConstraint::equal(
+                Ty::mk_ty_var("x"),
+                Ty::mk_i64()
+            )]
+        )
     }
 }

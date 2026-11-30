@@ -27,7 +27,10 @@ impl Compile for fun::syntax::terms::Let {
         state: &mut CompileState,
         type_params: Rc<HashMap<String, (Identifier, Option<ParamPolarity>)>>,
     ) -> core_lang::syntax::Statement {
-        let ty = compile_ty(&self.var_ty, type_params.clone());
+        let ty = compile_ty(
+            &self.var_ty.expect("Bound Term Type is not set in a Let"),
+            type_params.clone(),
+        );
         // new continuation: μ~x.〚t_2 〛_{c}
         let new_cont = core_lang::syntax::terms::Mu {
             prdcns: Cns,
@@ -73,7 +76,8 @@ mod compile_tests {
         bind, covar, ctor, ctor_sig, cut, data, id, lit, mu, mutilde, prd, prod, ty, var,
     };
     use fun::{
-        parse_term, syntax::util::dummy_span, test_common::symbol_table_list, typing::check::Check,
+        parse_term, syntax::test_util::infer_term, syntax::util::dummy_span,
+        test_common::symbol_table_list,
     };
     use std::{
         collections::{HashMap, HashSet, VecDeque},
@@ -82,14 +86,13 @@ mod compile_tests {
 
     #[test]
     fn compile_let1() {
-        let term = parse_term!("let x : i64 = 1; x * x");
-        let term_typed = term
-            .check(
-                &mut Default::default(),
-                &fun::syntax::context::TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+        let mut term = parse_term!("let x : i64 = 1; x * x");
+        infer_term(
+            &mut term,
+            &mut Default::default(),
+            &fun::syntax::context::TypingContext::default(),
+        )
+        .unwrap();
 
         let mut state = CompileState {
             used_vars: HashSet::from(["x".to_string()]),
@@ -100,7 +103,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(&mut state, ty!("int"), Rc::default());
+        let result = term.compile(&mut state, ty!("int"), Rc::default());
 
         let expected = mu!(
             id!("a0"),
@@ -118,19 +121,10 @@ mod compile_tests {
 
     #[test]
     fn compile_let2() {
-        let term = parse_term!("let x : List[i64] = Cons(x,Nil); x");
+        let mut term = parse_term!("let x : List[i64] = Cons(x,Nil); x");
         let mut ctx = fun::syntax::context::TypingContext::default();
         ctx.add_var("x", fun::syntax::types::Ty::mk_i64());
-        let term_typed = term
-            .check(
-                &mut symbol_table_list(),
-                &ctx,
-                &fun::syntax::types::Ty::mk_decl(
-                    "List",
-                    fun::syntax::types::TypeArgs::mk(vec![fun::syntax::types::Ty::mk_i64()]),
-                ),
-            )
-            .unwrap();
+        infer_term(&mut term, &mut symbol_table_list(), &ctx).unwrap();
 
         let list = data!(
             id!("List[i64]"),
@@ -157,7 +151,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(
+        let result = term.compile(
             &mut state,
             ty!(id!("List"), vec![ty!("int")]),
             Rc::default(),
@@ -202,7 +196,10 @@ mod compile_tests {
         fun::syntax::terms::Let {
             span: dummy_span(),
             variable: "x".to_string(),
-            var_ty: fun::syntax::types::Ty::mk_decl("A", fun::syntax::types::TypeArgs::default()),
+            var_ty: Some(fun::syntax::types::Ty::mk_decl(
+                "A",
+                fun::syntax::types::TypeArgs::default(),
+            )),
             bound_term: Rc::new(
                 fun::syntax::terms::Call {
                     span: dummy_span(),
@@ -213,6 +210,7 @@ mod compile_tests {
                         "A",
                         fun::syntax::types::TypeArgs::default(),
                     )),
+                    choice_id: None,
                 }
                 .into(),
             ),

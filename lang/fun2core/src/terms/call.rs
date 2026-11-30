@@ -55,8 +55,10 @@ mod compile_tests {
     use core_macros::{call, covar, id, lit, mu, tvar, ty};
     use fun::{
         parse_term,
-        syntax::{TypeParams, context::TypingContext, declarations::Polarity},
-        typing::{check::Check, symbol_table::SymbolTable},
+        syntax::{
+            TypeParams, context::TypingContext, declarations::Polarity, test_util::infer_term,
+        },
+        typing::symbol_table::SymbolTable,
     };
     use std::{
         collections::{HashMap, HashSet, VecDeque},
@@ -65,33 +67,32 @@ mod compile_tests {
 
     #[test]
     fn compile_fac() {
-        let term = parse_term!("fac(3)");
+        let mut term = parse_term!("fac(3)");
         let mut ctx = TypingContext::default();
         ctx.add_var("x", fun::syntax::types::Ty::mk_i64());
-        let term_typed = term
-            .check(
-                &mut {
-                    let mut funs = HashMap::new();
-                    funs.insert(
-                        "fac".to_owned(),
-                        (TypeParams::default(), ctx, fun::syntax::types::Ty::mk_i64()),
-                    );
+        infer_term(
+            &mut term,
+            &mut {
+                let mut funs = HashMap::new();
+                funs.insert(
+                    "fac".to_owned(),
+                    vec![(TypeParams::default(), ctx, fun::syntax::types::Ty::mk_i64())],
+                );
 
-                    SymbolTable {
-                        ctors: HashMap::default(),
-                        dtors: HashMap::default(),
-                        defs: funs,
-                        types: HashMap::default(),
-                        ctor_templates: HashMap::default(),
-                        dtor_templates: HashMap::default(),
-                        type_templates: HashMap::default(),
-                        abstract_type_vars: HashMap::default(),
-                    }
-                },
-                &fun::syntax::context::TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+                SymbolTable {
+                    ctors: HashMap::default(),
+                    dtors: HashMap::default(),
+                    defs: funs,
+                    types: HashMap::default(),
+                    ctor_templates: HashMap::default(),
+                    dtor_templates: HashMap::default(),
+                    type_templates: HashMap::default(),
+                    abstract_type_vars: HashMap::default(),
+                }
+            },
+            &fun::syntax::context::TypingContext::default(),
+        )
+        .unwrap();
 
         let mut state = CompileState {
             used_vars: HashSet::from(["x".to_string()]),
@@ -102,7 +103,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(&mut state, ty!("int"), Rc::default());
+        let result = term.compile(&mut state, ty!("int"), Rc::default());
 
         let expected = mu!(id!("a0"), call!(id!("fac"), [lit!(3), covar!(id!("a0"))])).into();
         assert_eq!(result, expected)
@@ -110,36 +111,35 @@ mod compile_tests {
 
     #[test]
     fn compile_poly_call_concrete() {
-        let term = parse_term!("id[i64](42)");
+        let mut term = parse_term!("id[i64](42)");
         let mut ctx = TypingContext::default();
         ctx.add_var("x", fun::syntax::types::Ty::mk_i64());
 
         let mut defs = HashMap::new();
         defs.insert(
             "id".to_owned(),
-            (
+            vec![(
                 TypeParams::mk(&[("A", Polarity::Data)]),
                 ctx,
                 fun::syntax::types::Ty::mk_i64(),
-            ),
+            )],
         );
 
-        let term_typed = term
-            .check(
-                &mut SymbolTable {
-                    ctors: HashMap::default(),
-                    dtors: HashMap::default(),
-                    defs,
-                    types: HashMap::default(),
-                    ctor_templates: HashMap::default(),
-                    dtor_templates: HashMap::default(),
-                    type_templates: HashMap::default(),
-                    abstract_type_vars: HashMap::default(),
-                },
-                &fun::syntax::context::TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+        infer_term(
+            &mut term,
+            &mut SymbolTable {
+                ctors: HashMap::default(),
+                dtors: HashMap::default(),
+                defs,
+                types: HashMap::default(),
+                ctor_templates: HashMap::default(),
+                dtor_templates: HashMap::default(),
+                type_templates: HashMap::default(),
+                abstract_type_vars: HashMap::default(),
+            },
+            &fun::syntax::context::TypingContext::default(),
+        )
+        .unwrap();
 
         let mut state = CompileState {
             used_vars: HashSet::from(["x".to_string()]),
@@ -152,7 +152,7 @@ mod compile_tests {
         };
 
         let continuation = core_lang::syntax::terms::XVar::covar(id!("a0"), ty!("int")).into();
-        let result = match term_typed {
+        let result = match term {
             fun::syntax::terms::Term::Call(call_node) => {
                 call_node.compile_with_cont(continuation, &mut state, Rc::default())
             }
@@ -171,38 +171,37 @@ mod compile_tests {
     #[test]
     fn compile_poly_call_with_context_substitution() {
         // simulate a polymorphic call where the type parameter "A" is substituted with a concrete type (e.g., i64) during compilation.
-        let term = parse_term!("id[i64](42)");
+        let mut term = parse_term!("id[i64](42)");
         let mut ctx = TypingContext::default();
         ctx.add_var("x", fun::syntax::types::Ty::mk_i64());
 
         let mut defs = HashMap::new();
         defs.insert(
             "id".to_owned(),
-            (
+            vec![(
                 TypeParams::mk(&[("A", Polarity::Data)]),
                 ctx,
                 fun::syntax::types::Ty::mk_i64(),
-            ),
+            )],
         );
 
-        let term_typed = term
-            .check(
-                &mut SymbolTable {
-                    ctors: HashMap::default(),
-                    dtors: HashMap::default(),
-                    defs,
-                    types: HashMap::default(),
-                    ctor_templates: HashMap::default(),
-                    dtor_templates: HashMap::default(),
-                    type_templates: HashMap::default(),
-                    abstract_type_vars: HashMap::default(),
-                },
-                &fun::syntax::context::TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+        infer_term(
+            &mut term,
+            &mut SymbolTable {
+                ctors: HashMap::default(),
+                dtors: HashMap::default(),
+                defs,
+                types: HashMap::default(),
+                ctor_templates: HashMap::default(),
+                dtor_templates: HashMap::default(),
+                type_templates: HashMap::default(),
+                abstract_type_vars: HashMap::default(),
+            },
+            &fun::syntax::context::TypingContext::default(),
+        )
+        .unwrap();
 
-        let mut call_node = match term_typed {
+        let mut call_node = match term {
             fun::syntax::terms::Term::Call(c) => c,
             _ => panic!("Expected a Call node after parsing"),
         };

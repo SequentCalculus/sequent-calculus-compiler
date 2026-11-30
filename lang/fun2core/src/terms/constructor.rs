@@ -90,8 +90,8 @@ mod compile_tests {
     use crate::compile::{Compile, CompileState};
     use core_macros::{bind, ctor, ctor_sig, data, id, lit, prd, tparam, tvar, ty};
     use fun::{
-        parse_term, syntax::context::TypingContext, test_common::symbol_table_list,
-        typing::check::Check,
+        parse_term, syntax::context::TypingContext, syntax::test_util::infer_term,
+        test_common::symbol_table_list,
     };
     use std::{
         collections::{HashSet, VecDeque},
@@ -100,17 +100,13 @@ mod compile_tests {
 
     #[test]
     fn compile_cons() {
-        let term = parse_term!("Cons(1,Nil)");
-        let term_typed = term
-            .check(
-                &mut symbol_table_list(),
-                &TypingContext::default(),
-                &fun::syntax::types::Ty::mk_decl(
-                    "List",
-                    fun::syntax::types::TypeArgs::mk(vec![fun::syntax::types::Ty::mk_i64()]),
-                ),
-            )
-            .unwrap();
+        let mut term = parse_term!("Cons(1,Nil)");
+        infer_term(
+            &mut term,
+            &mut symbol_table_list(),
+            &TypingContext::default(),
+        )
+        .unwrap();
 
         let list = data!(
             id!("List"),
@@ -137,7 +133,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(
+        let result = term.compile(
             &mut state,
             ty!(id!("List"), vec![ty!("int")]),
             Rc::default(),

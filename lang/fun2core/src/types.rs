@@ -32,10 +32,10 @@ pub fn compile_ty(
             name, type_args, ..
         } => {
             // Bare type parameter -> explicit Core type variable
-            if type_args.args.is_empty() {
-                if let Some((identifier, _)) = type_params.get(name) {
-                    return core_lang::syntax::types::Ty::Var(identifier.clone());
-                }
+            if type_args.args.is_empty()
+                && let Some((identifier, _)) = type_params.get(name)
+            {
+                return core_lang::syntax::types::Ty::Var(identifier.clone());
             }
 
             // Otherwise, recursively translate the type arguments first so nested references to type parameters also use the fresh Core identifiers.
@@ -51,6 +51,12 @@ pub fn compile_ty(
                     args: translated_args,
                 },
             }
+        }
+        fun::syntax::types::Ty::TypeVar { name, .. } => {
+            panic!(
+                "The type variable {} was encountered while transforming fun to core. Type variables should not occour after type inference.",
+                name
+            )
         }
     }
 }

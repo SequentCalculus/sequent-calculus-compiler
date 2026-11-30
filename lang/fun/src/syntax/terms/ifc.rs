@@ -7,6 +7,8 @@ use printer::*;
 
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::inference::{TypeInference, TypeInferenceState};
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
 use std::{collections::HashSet, rc::Rc};
@@ -123,20 +125,43 @@ impl From<IfC> for Term {
     }
 }
 
-impl Check for IfC {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for IfC {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        self.fst = self.fst.check(symbol_table, context, &Ty::mk_i64())?;
-        self.snd = self.snd.check(symbol_table, context, &Ty::mk_i64())?;
-        self.thenc = self.thenc.check(symbol_table, context, expected)?;
-        self.elsec = self.elsec.check(symbol_table, context, expected)?;
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        self.ty = Some(expected_ty.clone());
 
-        self.ty = Some(expected.clone());
-        Ok(self)
+        self.fst.collect_constraints(state, context, Ty::mk_i64())?;
+        self.snd.collect_constraints(state, context, Ty::mk_i64())?;
+
+        self.thenc
+            .collect_constraints(state, context, expected_ty.clone())?;
+        self.elsec
+            .collect_constraints(state, context, expected_ty)?;
+
+        Ok(())
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        self.fst
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+        self.snd
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+
+        self.thenc
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+        self.elsec
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+
+        Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
     }
 }
 
@@ -156,13 +181,13 @@ mod test {
     use crate::parser::fun;
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
-    use crate::typing::*;
+    use crate::typing::inference::{TypeInference, TypeInferenceState, VariationalConstraint};
 
     use std::rc::Rc;
 
     #[test]
-    fn check_ife() {
-        let result = IfC {
+    fn inference_ife() {
+        let mut term = IfC {
             span: dummy_span(),
             sort: IfSort::Equal,
             fst: Rc::new(Lit::mk(2).into()),
@@ -170,40 +195,32 @@ mod test {
             thenc: Rc::new(Lit::mk(2).into()),
             elsec: Rc::new(Lit::mk(3).into()),
             ty: None,
-        }
-        .check(
-            &mut SymbolTable::default(),
-            &TypingContext::default(),
-            &Ty::mk_i64(),
-        )
-        .unwrap();
-        let expected = IfC {
-            span: dummy_span(),
-            sort: IfSort::Equal,
-            fst: Rc::new(Lit::mk(2).into()),
-            snd: Some(Rc::new(Lit::mk(1).into())),
-            thenc: Rc::new(Lit::mk(2).into()),
-            elsec: Rc::new(Lit::mk(3).into()),
-            ty: Some(Ty::mk_i64()),
         };
-        assert_eq!(result, expected)
-    }
 
-    #[test]
-    fn check_ife_fail() {
-        let mut ctx = TypingContext::default();
-        ctx.add_var("x", Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])));
-        let result = IfC {
-            span: dummy_span(),
-            sort: IfSort::Equal,
-            fst: Rc::new(XVar::mk("x").into()),
-            snd: Some(Rc::new(XVar::mk("x").into())),
-            thenc: Rc::new(Lit::mk(1).into()),
-            elsec: Rc::new(Lit::mk(2).into()),
-            ty: None,
-        }
-        .check(&mut SymbolTable::default(), &ctx, &Ty::mk_i64());
-        assert!(result.is_err())
+        let mut state = TypeInferenceState {
+            symbol_table: Default::default(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected = vec![
+            VariationalConstraint::equal(Ty::mk_i64(), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_i64(), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_i64()),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected);
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
     }
 
     fn example() -> IfC {
@@ -233,52 +250,6 @@ mod test {
             parser.parse("if 1 == 1 {2 } else { 4}"),
             Ok(example().into())
         );
-    }
-
-    #[test]
-    fn check_ifz() {
-        let result = IfC {
-            span: dummy_span(),
-            sort: IfSort::Equal,
-            fst: Rc::new(Lit::mk(1).into()),
-            snd: None,
-            thenc: Rc::new(Lit::mk(2).into()),
-            elsec: Rc::new(Lit::mk(3).into()),
-            ty: None,
-        }
-        .check(
-            &mut SymbolTable::default(),
-            &TypingContext::default(),
-            &Ty::mk_i64(),
-        )
-        .unwrap();
-        let expected = IfC {
-            span: dummy_span(),
-            sort: IfSort::Equal,
-            fst: Rc::new(Lit::mk(1).into()),
-            snd: None,
-            thenc: Rc::new(Lit::mk(2).into()),
-            elsec: Rc::new(Lit::mk(3).into()),
-            ty: Some(Ty::mk_i64()),
-        };
-        assert_eq!(result, expected)
-    }
-
-    #[test]
-    fn check_ifz_fail() {
-        let mut ctx = TypingContext::default();
-        ctx.add_var("x", Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])));
-        let result = IfC {
-            span: dummy_span(),
-            sort: IfSort::Equal,
-            fst: Rc::new(XVar::mk("x").into()),
-            snd: None,
-            thenc: Rc::new(Lit::mk(1).into()),
-            elsec: Rc::new(Lit::mk(2).into()),
-            ty: None,
-        }
-        .check(&mut SymbolTable::default(), &ctx, &Ty::mk_i64());
-        assert!(result.is_err())
     }
 
     fn example_zero() -> IfC {

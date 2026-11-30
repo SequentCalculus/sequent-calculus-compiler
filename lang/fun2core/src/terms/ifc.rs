@@ -76,7 +76,7 @@ impl Compile for fun::syntax::terms::IfC {
 mod compile_tests {
     use crate::compile::{Compile, CompileState};
     use core_macros::{covar, cut, id, ife, lit, mu, ty, var};
-    use fun::{parse_term, typing::check::Check};
+    use fun::{parse_term, syntax::test_util::infer_term};
 
     use std::{
         collections::{HashSet, VecDeque},
@@ -113,16 +113,10 @@ mod compile_tests {
 
     #[test]
     fn compile_ife2() {
-        let term = parse_term!("if x == x {1} else {x}");
+        let mut term = parse_term!("if x == x {1} else {x}");
         let mut context = fun::syntax::context::TypingContext::default();
         context.add_var("x", fun::syntax::types::Ty::mk_i64());
-        let term_typed = term
-            .check(
-                &mut Default::default(),
-                &context,
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+        infer_term(&mut term, &mut Default::default(), &context).unwrap();
 
         let mut state = CompileState {
             used_vars: HashSet::from(["x".to_string()]),
@@ -133,7 +127,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(&mut state, ty!("int"), Rc::default());
+        let result = term.compile(&mut state, ty!("int"), Rc::default());
 
         let expected = mu!(
             id!("a0"),
@@ -177,16 +171,10 @@ mod compile_tests {
 
     #[test]
     fn compile_ifz2() {
-        let term = parse_term!("if x == 0 {1} else {x}");
+        let mut term = parse_term!("if x == 0 {1} else {x}");
         let mut ctx = fun::syntax::context::TypingContext::default();
         ctx.add_var("x", fun::syntax::types::Ty::mk_i64());
-        let term_typed = term
-            .check(
-                &mut Default::default(),
-                &ctx,
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+        infer_term(&mut term, &mut Default::default(), &ctx).unwrap();
 
         let mut state = CompileState {
             used_vars: HashSet::from(["x".to_string()]),
@@ -197,7 +185,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(&mut state, ty!("int"), Rc::default());
+        let result = term.compile(&mut state, ty!("int"), Rc::default());
 
         let expected = mu!(
             id!("a0"),

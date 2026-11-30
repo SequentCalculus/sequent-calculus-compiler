@@ -7,9 +7,10 @@ use printer::*;
 
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::inference::{TypeInference, TypeInferenceState};
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
-use std::collections::HashMap;
 use std::{collections::HashSet, rc::Rc};
 
 /// This struct defines a pattern match of a data type. It consists of the scrutinee on which to
@@ -75,114 +76,97 @@ impl From<Case> for Term {
     }
 }
 
-impl Check for Case {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for Case {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        // Find out the type on which we pattern match by inspecting the first clause. We throw an
-        // error for empty cases.
-        let (ty, expected_ctors) = match self.clauses.first() {
-            Some(clause) => {
-                // the name of the constructor in the symbol table for the instantiated data type
-                let ctor_name = clause.xtor.clone() + &self.type_args.print_to_string(None);
-                match symbol_table.lookup_ty_for_ctor(&self.span, &ctor_name) {
-                    Ok(ty) => ty,
-                    Err(_) => {
-                        // if there is no instance yet, we create on from the template
-                        symbol_table.lookup_ty_template_for_ctor(&clause.xtor, &self.type_args)?
-                    }
-                }
-            }
-            None => {
-                return Err(Error::EmptyMatch { span: self.span });
-            }
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        let Some(first_clause) = self.clauses.first() else {
+            return Err(Error::EmptyMatch { span: self.span });
         };
+        self.ty = Some(expected_ty.clone());
 
-        // We check the scrutinee `e` in `e.case {...}` against this type.
-        self.scrutinee = self.scrutinee.check(symbol_table, context, &ty)?;
+        // the data type matched on is the one declaring the constructor of the first clause
+        let (data_name, type_params, declared_xtors) = state
+            .symbol_table
+            .data_type_of_ctor(&first_clause.xtor, self.span)?;
 
-        let mut new_clauses = vec![];
-        for ctor in expected_ctors {
-            // the name of the constructor in the symbol table for the instantiated data type
-            let ctor_name = ctor.clone() + &self.type_args.print_to_string(None);
-            let mut clause = if let Some(position) =
-                self.clauses.iter().position(|clause| clause.xtor == ctor)
-            {
-                self.clauses.swap_remove(position)
-            } else {
-                return Err(Error::MissingCtorInCase {
+        // the type parameters of the data type are instantiated with the annotated type arguments
+        // or with fresh type variables
+        self.type_args.check(&mut state.symbol_table)?;
+        let instantiation =
+            type_params.instantiate(&self.type_args.args, self.span, &mut state.fresh_names)?;
+
+        for clause in &mut self.clauses {
+            // checking that that type of the clause is the same for all clauses
+            let (clause_type, _, _) = state
+                .symbol_table
+                .data_type_of_ctor(&clause.xtor, self.span)?;
+            if clause_type != data_name {
+                return Err(Error::Mismatch {
                     span: self.span,
-                    ctor,
-                });
-            };
-
-            let (own_type_params, signature) = match symbol_table.ctors.get(&ctor_name) {
-                None => {
-                    return Err(Error::Undefined {
-                        span: Some(self.span),
-                        name: ctor_name.clone(),
-                    });
-                }
-                Some((own_type_params, signature)) => (own_type_params.clone(), signature.clone()),
-            };
-
-            clause.context_names.no_dups(&ctor_name)?;
-
-            // The constructor's own type parameters are existentially bound by this clause,
-            // e.g. `B` in `Cons[B](x, xs)`. The user-chosen name is used directly as a rigid,
-            // opaque type variable, valid only within this clause's body.
-            if clause.type_params.bindings.len() != own_type_params.bindings.len() {
-                return Err(Error::WrongNumberOfTypeArguments {
-                    span: Some(clause.span),
-                    expected: own_type_params.bindings.len(),
-                    got: clause.type_params.bindings.len(),
+                    expected: data_name,
+                    got: clause_type,
                 });
             }
-            let rigid_args = symbol_table.push_abstract_vars(
-                &clause.span,
-                &clause.type_params,
+
+            let Some((own_type_params, ctor_params)) =
+                state.symbol_table.ctor_templates.get(&clause.xtor).cloned()
+            else {
+                return Err(Error::Undefined {
+                    span: Some(self.span),
+                    name: clause.xtor.clone(),
+                });
+            };
+
+            // the own type parameters of the constructor are bound by the clause
+            let mut clause_instantiation = instantiation.clone();
+            clause_instantiation.extend(clause.type_param_instantiation(&own_type_params)?);
+            let ctor_params = ctor_params.subst_ty(&clause_instantiation);
+
+            // every clause must have the same out type, the expected type of the whole case block
+            clause.collect_constraints(
                 &own_type_params,
+                &ctor_params,
+                context,
+                state,
+                expected_ty.clone(),
             )?;
-
-            let mappings: HashMap<Name, Ty> = own_type_params
-                .names()
-                .into_iter()
-                .zip(rigid_args)
-                .collect();
-            let signature = signature.subst_ty(&mappings);
-            let context_clause = clause.context_names.add_types(&signature)?;
-
-            let mut new_context = context.clone();
-            new_context
-                .bindings
-                .append(&mut context_clause.bindings.clone());
-
-            clause.context = context_clause;
-            clause.body = clause.body.check(symbol_table, &new_context, expected)?;
-
-            symbol_table.pop_abstract_vars(&clause.type_params);
-
-            new_clauses.push(clause);
         }
 
-        if !self.clauses.is_empty() {
-            return Err(Error::UnexpectedCtorsInCase {
-                span: self.span,
-                ctors: self
-                    .clauses
-                    .iter()
-                    .map(|clause| clause.xtor.clone())
-                    .collect::<Vec<_>>()
-                    .print_to_string(None),
-            });
-        }
-        self.clauses = new_clauses;
+        check_and_order_clauses(
+            &mut self.clauses,
+            Polarity::Data,
+            &declared_xtors,
+            self.span,
+        )?;
 
-        self.ty = Some(expected.clone());
-        Ok(self)
+        let scrutinee_type = Ty::mk_instance(&data_name, &type_params, &instantiation, None);
+        self.scrutinee
+            .collect_constraints(state, context, scrutinee_type)
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        for ty in &mut self.type_args.args {
+            ty.insert_inferred(&Some(self.span), type_vars, symbol_table)?;
+        }
+
+        self.scrutinee
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+
+        for clause in &mut self.clauses {
+            let (own_type_params, _) = symbol_table.ctor_templates[&clause.xtor].clone();
+            clause.insert_inferred_types(&own_type_params, type_vars, symbol_table, world)?;
+        }
+
+        Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
     }
 }
 
@@ -198,26 +182,93 @@ mod test {
     use printer::*;
 
     use crate::parser::fun;
-    use crate::syntax::context::ContextBinding;
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
     use crate::test_common::*;
+    use crate::typing::inference::TypeInference;
+    use crate::typing::inference::TypeInferenceState;
+    use crate::typing::inference::VariationalConstraint;
     use crate::typing::*;
 
     use std::rc::Rc;
 
     #[test]
-    fn check_case_list() {
+    fn inference_case_list_no_annotation() {
         let mut ctx_case_names = NameContext::default();
         ctx_case_names.bindings.push("x".to_string());
         ctx_case_names.bindings.push("xs".to_string());
-        let mut ctx_case = TypingContext::default();
-        ctx_case.add_var("x", Ty::mk_i64());
-        ctx_case.add_var("xs", Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])));
+
         let mut ctx = TypingContext::default();
         ctx.add_var("x", Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])));
-        let mut symbol_table = symbol_table_list_template();
-        let result = Case {
+        let symbol_table = symbol_table_list_template();
+        let mut term = Case {
+            span: dummy_span(),
+            clauses: vec![
+                Clause {
+                    span: dummy_span(),
+                    pol: Polarity::Data,
+                    xtor: "Nil".to_owned(),
+                    type_params: TypeContext::default(),
+                    context_names: NameContext::default(),
+                    context: TypingContext::default(),
+                    body: Lit::mk(1).into(),
+                },
+                Clause {
+                    span: dummy_span(),
+                    pol: Polarity::Data,
+                    xtor: "Cons".to_owned(),
+                    type_params: TypeContext::default(),
+                    context_names: ctx_case_names.clone(),
+                    context: TypingContext::default(),
+                    body: XVar::mk("x").into(),
+                },
+            ],
+            scrutinee: Rc::new(XVar::mk("x").into()),
+            type_args: TypeArgs::mk(vec![]),
+            ty: None,
+        };
+
+        let mut state = TypeInferenceState {
+            symbol_table,
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &ctx, Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected = vec![
+            // Nil
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_i64()),
+            // Cons
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_ty_var("0")),
+            // scrutinee
+            VariationalConstraint::equal(
+                Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_ty_var("0")])),
+                Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
+            ),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected);
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
+    }
+
+    #[test]
+    fn inference_case_list_with_annotation() {
+        let mut ctx_case_names = NameContext::default();
+        ctx_case_names.bindings.push("x".to_string());
+        ctx_case_names.bindings.push("xs".to_string());
+
+        let mut ctx = TypingContext::default();
+        ctx.add_var("x", Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])));
+        let symbol_table = symbol_table_list_template();
+        let mut term = Case {
             span: dummy_span(),
             clauses: vec![
                 Clause {
@@ -242,58 +293,92 @@ mod test {
             scrutinee: Rc::new(XVar::mk("x").into()),
             type_args: TypeArgs::mk(vec![Ty::mk_i64()]),
             ty: None,
-        }
-        .check(&mut symbol_table, &ctx, &Ty::mk_i64())
-        .unwrap();
-        let expected = Case {
-            span: dummy_span(),
-            clauses: vec![
-                Clause {
-                    span: dummy_span(),
-                    pol: Polarity::Data,
-                    xtor: "Nil".to_owned(),
-                    type_params: TypeContext::default(),
-                    context_names: NameContext::default(),
-                    context: TypingContext::default(),
-                    body: Lit::mk(1).into(),
-                },
-                Clause {
-                    span: dummy_span(),
-                    pol: Polarity::Data,
-                    xtor: "Cons".to_owned(),
-                    type_params: TypeContext::default(),
-                    context_names: ctx_case_names,
-                    context: ctx_case,
-                    body: XVar {
-                        span: dummy_span(),
-                        var: "x".to_owned(),
-                        ty: Some(Ty::mk_i64()),
-                        chi: Some(Prd),
-                    }
-                    .into(),
-                },
-            ],
-            scrutinee: Rc::new(
-                XVar {
-                    span: dummy_span(),
-                    var: "x".to_owned(),
-                    ty: Some(Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()]))),
-                    chi: Some(Prd),
-                }
-                .into(),
-            ),
-            type_args: TypeArgs::mk(vec![Ty::mk_i64()]),
-            ty: Some(Ty::mk_i64()),
         };
-        assert_eq!(result, expected)
+
+        let mut state = TypeInferenceState {
+            symbol_table,
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &ctx, Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected = vec![
+            // Nil
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_i64()),
+            // Cons
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_i64()),
+            // scrutinee,
+            VariationalConstraint::equal(
+                Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
+                Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
+            ),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected);
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
     }
 
     #[test]
-    fn check_case_fail() {
+    fn inference_not_all_cases() {
+        let mut ctx_case_names = NameContext::default();
+        ctx_case_names.bindings.push("x".to_string());
+        ctx_case_names.bindings.push("xs".to_string());
+        let mut ctx = TypingContext::default();
+        ctx.add_var("x", Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])));
+        let symbol_table = symbol_table_list_template();
+        let mut term = Case {
+            span: dummy_span(),
+            clauses: vec![Clause {
+                span: dummy_span(),
+                pol: Polarity::Data,
+                xtor: "Cons".to_owned(),
+                type_params: TypeContext::default(),
+                context_names: ctx_case_names.clone(),
+                context: TypingContext::default(),
+                body: XVar::mk("x").into(),
+            }],
+            scrutinee: Rc::new(XVar::mk("x").into()),
+            type_args: TypeArgs::mk(vec![Ty::mk_i64()]),
+            ty: None,
+        };
+
+        let mut state = TypeInferenceState {
+            symbol_table,
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        let result = term.collect_constraints(&mut state, &ctx, Ty::mk_ty_var("x"));
+        assert!(
+            result.is_err_and(
+                |e| matches!(e, Error::MissingCtorInCase { ctor, .. } if ctor == "Nil")
+            )
+        );
+    }
+
+    #[test]
+    fn inference_wrong_case() {
         let mut ctx_names = NameContext::default();
         ctx_names.bindings.push("x".to_string());
         ctx_names.bindings.push("y".to_string());
-        let mut symbol_table = symbol_table_list_template();
+        let symbol_table = symbol_table_list_template();
+
+        let mut state = TypeInferenceState {
+            symbol_table,
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
         let result = Case {
             span: dummy_span(),
             clauses: vec![Clause {
@@ -309,7 +394,8 @@ mod test {
             type_args: TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()]),
             ty: None,
         }
-        .check(&mut symbol_table, &TypingContext::default(), &Ty::mk_i64());
+        .collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"));
+
         assert!(result.is_err())
     }
 
@@ -375,124 +461,64 @@ mod test {
         );
     }
 
-    /// Builds a symbol table containing a template `data Any { Mk[B](x: B) }`, i.e. a data type
-    /// without its own type parameters whose single constructor has its own existential type
-    /// parameter `B`.
-    fn symbol_table_any_existential_template() -> SymbolTable {
-        let mut symbol_table = SymbolTable::default();
+    const EX: &str = "data Ex { Pack[B+](x: B, y: B) }";
 
-        symbol_table.type_templates.insert(
-            "Any".to_owned(),
-            (Polarity::Data, TypeParams::default(), vec!["Mk".to_owned()]),
-        );
-
-        symbol_table.ctor_templates.insert(
-            "Mk".to_owned(),
-            (
-                TypeParams::mk(&[("B", Polarity::Data)]),
-                TypingContext {
-                    span: None,
-                    bindings: vec![ContextBinding {
-                        var: "x".to_owned(),
-                        chi: Prd,
-                        ty: Ty::mk_decl("B", TypeArgs::default()),
-                    }],
-                },
-            ),
-        );
-
-        symbol_table
+    /// This function infers the types of a match with the declarations `EX`, in a context where
+    /// `e` is an `Ex`.
+    fn infer_case(term: &str) -> Result<Case, Error> {
+        let mut ctx = TypingContext::default();
+        ctx.add_var("e", Ty::mk_decl("Ex", TypeArgs::default()));
+        match test_util::infer_term_with_declarations(EX, term, &ctx)? {
+            Term::Case(case) => Ok(case),
+            term => panic!("expected a match, got {term:?}"),
+        }
     }
 
     #[test]
-    fn check_existential_ctor_in_case() {
-        let mut ctx_names = NameContext::default();
-        ctx_names.bindings.push("x".to_string());
-
-        let mut ctx = TypingContext::default();
-        ctx.add_var("y", Ty::mk_decl("Any", TypeArgs::default()));
-
-        let mut symbol_table = symbol_table_any_existential_template();
-        let result = Case {
-            span: dummy_span(),
-            scrutinee: Rc::new(XVar::mk("y").into()),
-            type_args: TypeArgs::default(),
-            clauses: vec![Clause {
-                span: dummy_span(),
-                pol: Polarity::Data,
-                xtor: "Mk".to_owned(),
-                // "B" is bound by the clause itself, as in `Mk[B](x) => ...`
-                type_params: TypeContext {
-                    span: None,
-                    bindings: vec!["B".to_owned()],
-                },
-                context_names: ctx_names.clone(),
-                context: TypingContext::default(),
-                body: Lit::mk(1).into(),
-            }],
-            ty: None,
-        }
-        .check(&mut symbol_table, &ctx, &Ty::mk_i64())
-        .unwrap();
-
-        let mut expected_clause_ctx = TypingContext::default();
-        expected_clause_ctx.add_var("x", Ty::mk_decl("B", TypeArgs::default()));
-
-        let expected = Case {
-            span: dummy_span(),
-            scrutinee: Rc::new(
-                XVar {
-                    span: dummy_span(),
-                    var: "y".to_owned(),
-                    ty: Some(Ty::mk_decl("Any", TypeArgs::default())),
-                    chi: Some(Prd),
-                }
-                .into(),
-            ),
-            type_args: TypeArgs::default(),
-            clauses: vec![Clause {
-                span: dummy_span(),
-                pol: Polarity::Data,
-                xtor: "Mk".to_owned(),
-                type_params: TypeContext {
-                    span: None,
-                    bindings: vec!["B".to_owned()],
-                },
-                context_names: ctx_names,
-                context: expected_clause_ctx,
-                body: Lit::mk(1).into(),
-            }],
-            ty: Some(Ty::mk_i64()),
-        };
-        assert_eq!(result, expected)
+    fn inference_existential_clause() {
+        let case = infer_case("e.case { Pack[C](x, y) => 0 }").unwrap();
+        let rigid = Ty::mk_decl("C", TypeArgs::default());
+        let clause_types: Vec<Ty> = case.clauses[0]
+            .context
+            .bindings
+            .iter()
+            .map(|binding| binding.ty.clone())
+            .collect();
+        assert_eq!(clause_types, vec![rigid.clone(), rigid]);
     }
 
     #[test]
-    fn check_existential_ctor_wrong_arity_in_case() {
-        // "Mk(x) => 1" is missing the required binder for the constructor's own type parameter `B`.
-        let mut ctx_names = NameContext::default();
-        ctx_names.bindings.push("x".to_string());
+    fn inference_existential_clause_is_rigid() {
+        let result = infer_case("e.case { Pack[C](x, y) => x + 1 }");
+        assert!(matches!(result, Err(Error::ConflictingTypes { .. })));
+    }
 
-        let mut ctx = TypingContext::default();
-        ctx.add_var("y", Ty::mk_decl("Any", TypeArgs::default()));
+    #[test]
+    fn inference_existential_clause_wrong_arity() {
+        let result = infer_case("e.case { Pack(x, y) => 0 }");
+        assert!(matches!(
+            result,
+            Err(Error::WrongNumberOfTypeArguments { .. })
+        ));
+    }
 
-        let mut symbol_table = symbol_table_any_existential_template();
-        let result = Case {
-            span: dummy_span(),
-            scrutinee: Rc::new(XVar::mk("y").into()),
-            type_args: TypeArgs::default(),
-            clauses: vec![Clause {
-                span: dummy_span(),
-                pol: Polarity::Data,
-                xtor: "Mk".to_owned(),
-                type_params: TypeContext::default(),
-                context_names: ctx_names,
-                context: TypingContext::default(),
-                body: Lit::mk(1).into(),
-            }],
-            ty: None,
-        }
-        .check(&mut symbol_table, &ctx, &Ty::mk_i64());
-        assert!(result.is_err())
+    #[test]
+    fn inference_escaping_existential() {
+        let result = infer_case("e.case { Pack[C](x, y) => x }");
+        assert!(matches!(
+            result,
+            Err(Error::EscapingTypeParameter { name, .. }) if name == "C"
+        ));
+    }
+
+    #[test]
+    fn inference_existential_clause_cannot_shadow_type_param() {
+        let result = fun::ProgParser::new()
+            .parse(&format!(
+                "{EX}\ndef f[C+](e: Ex): i64 {{ e.case {{ Pack[C](x, y) => 0 }} }}"
+            ))
+            .unwrap()
+            .check();
+        assert!(matches!(result, Err(Error::DefinedMultipleTimes { .. })));
     }
 }

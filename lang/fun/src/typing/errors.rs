@@ -4,6 +4,7 @@
 
 //! This module defines the errors that cann occur during typechecking.
 
+use derivative::Derivative;
 use miette::{Diagnostic, SourceSpan};
 use thiserror::Error;
 
@@ -11,7 +12,8 @@ use crate::syntax::declarations::Polarity;
 use crate::syntax::names::{Covar, Name, Var};
 
 /// This enum defines the errors that can occur during typechecking.
-#[derive(Error, Diagnostic, Debug, Clone)]
+#[derive(Derivative, Error, Diagnostic, Debug, Clone)]
+#[derivative(PartialEq, Eq)]
 pub enum Error {
     /// Name was defined multiple times
     #[error("{name} was defined multiple times.")]
@@ -19,6 +21,7 @@ pub enum Error {
     DefinedMultipleTimes {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: Option<SourceSpan>,
         /// The name that was defined multiple times
         name: Name,
@@ -29,6 +32,7 @@ pub enum Error {
     Undefined {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: Option<SourceSpan>,
         /// The undefined name
         name: Name,
@@ -39,6 +43,7 @@ pub enum Error {
     Mismatch {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// What was expected
         expected: String,
@@ -51,6 +56,7 @@ pub enum Error {
     UnboundVariable {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The unbound variable
         var: Var,
@@ -61,6 +67,7 @@ pub enum Error {
     UnboundCovariable {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The unbound covariable
         covar: Covar,
@@ -71,6 +78,7 @@ pub enum Error {
     WrongNumberOfArguments {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The expected number of arguments
         expected: usize,
@@ -83,6 +91,7 @@ pub enum Error {
     ExpectedTermGotCovariable {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
     },
     /// Found a term where a covariable was expected
@@ -91,6 +100,7 @@ pub enum Error {
     ExpectedCovariableGotTerm {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
     },
     /// Found a pattern match with no patterns
@@ -99,6 +109,7 @@ pub enum Error {
     EmptyMatch {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
     },
     /// A missing destructor pattern in a copattern match
@@ -107,6 +118,7 @@ pub enum Error {
     MissingDtorInNew {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The destructor name
         dtor: String,
@@ -117,6 +129,7 @@ pub enum Error {
     ExpectedI64ForNew {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
     },
     /// Expected data type but found a different type
@@ -125,6 +138,7 @@ pub enum Error {
     ExpectedDataForNew {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The data type that was expected
         data: Name,
@@ -135,6 +149,7 @@ pub enum Error {
     WrongNumberOfBinders {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: Option<SourceSpan>,
         /// The expected number of arguments
         expected: usize,
@@ -147,6 +162,7 @@ pub enum Error {
     TypingContextMismatch {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// What was expected
         expected: String,
@@ -159,6 +175,7 @@ pub enum Error {
     MissingCtorInCase {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The missing constructor name
         ctor: String,
@@ -169,6 +186,7 @@ pub enum Error {
     UnexpectedCtorsInCase {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The extra constructor name(s)
         ctors: String,
@@ -179,6 +197,7 @@ pub enum Error {
     UnexpectedDtorsInNew {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The extra destructor name(s)
         dtors: String,
@@ -189,6 +208,7 @@ pub enum Error {
     VarBoundMultipleTimes {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: Option<SourceSpan>,
         /// The variable that was bound multiple times
         var: Var,
@@ -201,6 +221,7 @@ pub enum Error {
     CovarBoundMultipleTimes {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: Option<SourceSpan>,
         /// The covariable that was bound multiple times
         covar: Covar,
@@ -213,6 +234,7 @@ pub enum Error {
     TypeParameterBoundMultipleTimes {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: Option<SourceSpan>,
         /// The type parameter that was bound multiple times
         param: Name,
@@ -225,6 +247,7 @@ pub enum Error {
     ExpectedI64ForConstructor {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: SourceSpan,
         /// The constructor name
         name: Name,
@@ -235,6 +258,7 @@ pub enum Error {
     WrongNumberOfTypeArguments {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: Option<SourceSpan>,
         /// The expected number of arguments
         expected: usize,
@@ -247,6 +271,7 @@ pub enum Error {
     UndefinedWrongTypeArguments {
         /// The source location
         #[label]
+        #[derivative(PartialEq = "ignore")]
         span: Option<SourceSpan>,
         /// The undefined name
         name: Name,
@@ -267,5 +292,77 @@ pub enum Error {
         expected: Polarity,
         /// The actual polarity of the supplied type argument
         got: Polarity,
+    },
+    /// Two types that must be equal cannot be unified
+    #[error("Cannot unify the types {lhs} and {rhs}")]
+    #[diagnostic(code("T-025"))]
+    ConflictingTypes {
+        /// source location of one of the types
+        #[label]
+        #[derivative(PartialEq = "ignore")]
+        span: Option<SourceSpan>,
+        /// left type
+        lhs: Name,
+        /// right type
+        rhs: Name,
+    },
+    /// Too few type constraints to infer a type
+    #[error("Cannot infer the type of this term: too few constraints. A type annotation may help.")]
+    #[diagnostic(code("T-026"))]
+    CannotInferType {
+        /// source location of the term whose type cannot be inferred
+        #[label]
+        #[derivative(PartialEq = "ignore")]
+        span: Option<SourceSpan>,
+    },
+    /// The overload resolution failed, because several worlds are possible
+    #[error(
+        "Type inference failed because the overloading is ambiguous. There are {number_worlds} possible overload resolutions."
+    )]
+    #[diagnostic(code("T-027"))]
+    AmbiguousOverloadResolution {
+        /// number of possible worlds
+        number_worlds: u32,
+    },
+    /// The overload resolution failed, because no world is possible
+    #[error("Type inference failed because there is no valid overload resolution.")]
+    #[diagnostic(code("T-028"))]
+    NoOverloadResolution {},
+    /// An overloaded function was defined twice with the same signature
+    #[error(
+        "The function {name} was defined multiple times with the same signature. Overloaded functions need distinct signatures."
+    )]
+    #[diagnostic(code("T-029"))]
+    DuplicateOverloadSignature {
+        /// source location of the second definition
+        #[label]
+        #[derivative(PartialEq = "ignore")]
+        span: Option<SourceSpan>,
+        /// The name of the definition
+        name: String,
+    },
+    /// A type would have to contain itself
+    #[error(
+        "Cannot infer the type: it would be infinite, since it must equal {ty}, which contains it."
+    )]
+    #[diagnostic(code("T-030"))]
+    InfiniteType {
+        /// source location of the type
+        #[label]
+        #[derivative(PartialEq = "ignore")]
+        span: Option<SourceSpan>,
+        /// the type containing itself
+        ty: String,
+    },
+    /// A type parameter bound by a clause is used outside of the clause
+    #[error("The type parameter {name} is used outside of the clause that binds it.")]
+    #[diagnostic(code("T-031"))]
+    EscapingTypeParameter {
+        /// source location of the term whose type contains the type parameter
+        #[label]
+        #[derivative(PartialEq = "ignore")]
+        span: Option<SourceSpan>,
+        /// the type parameter
+        name: Name,
     },
 }
