@@ -91,6 +91,15 @@ impl TypeParams {
             .collect()
     }
 
+    /// This function returns the type arguments of an instantiation (see
+    /// [`TypeParams::instantiate`]) in the order of the type parameters.
+    pub fn type_args(&self, instantiation: &TypeVarMapping) -> Vec<Ty> {
+        self.bindings
+            .iter()
+            .map(|param| instantiation[&param.name].clone())
+            .collect()
+    }
+
     /// This function instantiates the type parameters for one use of a template. Explicitly given
     /// type arguments are used as they are. Without type arguments, every type parameter is
     /// replaced by a fresh type variable.

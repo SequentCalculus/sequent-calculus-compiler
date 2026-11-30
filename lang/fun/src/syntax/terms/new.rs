@@ -90,22 +90,23 @@ impl TypeInference for New {
                 });
             }
 
-            let (dtor_params, out_type) = match state.symbol_table.dtor_templates.get(&clause.xtor)
-            {
-                Some((_, params, out_type)) => (
-                    params.clone().subst_ty(&instantiation),
-                    out_type.clone().subst_ty(&instantiation),
-                ),
-                None => {
-                    return Err(Error::Undefined {
-                        span: Some(self.span),
-                        name: clause.xtor.clone(),
-                    });
-                }
+            let Some((own_type_params, dtor_params, out_type)) =
+                state.symbol_table.dtor_templates.get(&clause.xtor).cloned()
+            else {
+                return Err(Error::Undefined {
+                    span: Some(self.span),
+                    name: clause.xtor.clone(),
+                });
             };
 
+            // the own type parameters of the destructor are bound by the clause
+            let mut clause_instantiation = instantiation.clone();
+            clause_instantiation.extend(clause.type_param_instantiation(&own_type_params)?);
+            let dtor_params = dtor_params.subst_ty(&clause_instantiation);
+            let out_type = out_type.subst_ty(&clause_instantiation);
+
             // the body of a clause must have the return type of its destructor
-            clause.collect_constraints(&dtor_params, context, state, out_type)?;
+            clause.collect_constraints(&own_type_params, &dtor_params, context, state, out_type)?;
         }
 
         check_and_order_clauses(
@@ -131,7 +132,8 @@ impl TypeInference for New {
         world: &World,
     ) -> Result<(), Error> {
         for clause in &mut self.clauses {
-            clause.insert_inferred_types(type_vars, symbol_table, world)?;
+            let (own_type_params, _, _) = symbol_table.dtor_templates[&clause.xtor].clone();
+            clause.insert_inferred_types(&own_type_params, type_vars, symbol_table, world)?;
         }
 
         Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
@@ -499,5 +501,40 @@ mod test {
             parser.parse("new { head => 2, tail => 4 }"),
             Ok(example_stream().into())
         );
+    }
+
+    const ID: &str = "codata Id { applyId[F+](x: F): F }";
+
+    /// This function infers the types of a comatch with the declarations `ID`.
+    fn infer_new(term: &str) -> Result<New, Error> {
+        match test_util::infer_term_with_declarations(ID, term, &TypingContext::default())? {
+            Term::New(new) => Ok(new),
+            term => panic!("expected a comatch, got {term:?}"),
+        }
+    }
+
+    #[test]
+    fn inference_universal_clause() {
+        let new = infer_new("new { applyId[G](x) => x }").unwrap();
+        assert_eq!(
+            new.clauses[0].context.bindings[0].ty,
+            Ty::mk_decl("G", TypeArgs::default())
+        );
+        assert_eq!(new.ty, Some(Ty::mk_decl("Id", TypeArgs::default())));
+    }
+
+    #[test]
+    fn inference_universal_clause_is_rigid() {
+        let result = infer_new("new { applyId[G](x) => 5 }");
+        assert!(matches!(result, Err(Error::ConflictingTypes { .. })));
+    }
+
+    #[test]
+    fn inference_universal_clause_wrong_arity() {
+        let result = infer_new("new { applyId(x) => x }");
+        assert!(matches!(
+            result,
+            Err(Error::WrongNumberOfTypeArguments { .. })
+        ));
     }
 }

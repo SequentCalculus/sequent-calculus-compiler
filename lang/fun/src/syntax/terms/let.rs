@@ -99,7 +99,10 @@ impl TypeInference for Let {
 
         // if the bound term has an annotation it is used, else a type variable is substituted
         let bound_term_type = match &self.var_ty {
-            Some(ty) => ty.clone(),
+            Some(ty) => {
+                ty.check(&Some(self.span), &mut state.symbol_table)?;
+                ty.clone()
+            }
             None => {
                 let new_ty = state.fresh_names.fresh_ty_var();
                 self.var_ty = Some(new_ty.clone());

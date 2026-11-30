@@ -75,20 +75,29 @@ impl TypeInference for Constructor {
         let (data_name, type_params, _) =
             state.symbol_table.data_type_of_ctor(&self.id, self.span)?;
 
+        let Some((own_type_params, ctor_params)) =
+            state.symbol_table.ctor_templates.get(&self.id).cloned()
+        else {
+            return Err(Error::Undefined {
+                span: Some(self.span),
+                name: self.id.clone(),
+            });
+        };
+
         // every use of a constructor instantiates the type parameters of its data type with fresh
         // type variables
-        let instantiation = type_params.instantiate(&[], self.span, &mut state.fresh_names)?;
+        let mut instantiation = type_params.instantiate(&[], self.span, &mut state.fresh_names)?;
         let data_type = Ty::mk_instance(&data_name, &type_params, &instantiation, Some(self.span));
 
-        let ctor_params = match state.symbol_table.ctor_templates.get(&self.id) {
-            Some((_, ctor_args)) => ctor_args.clone().subst_ty(&instantiation),
-            None => {
-                return Err(Error::Undefined {
-                    span: Some(self.span),
-                    name: self.id.clone(),
-                });
-            }
-        };
+        // the own type parameters of the constructor are instantiated with the annotated type
+        // arguments or with fresh type variables, which are kept to insert the inferred types
+        self.type_args.check(&mut state.symbol_table)?;
+        let own_instantiation =
+            own_type_params.instantiate(&self.type_args.args, self.span, &mut state.fresh_names)?;
+        self.type_args.args = own_type_params.type_args(&own_instantiation);
+        instantiation.extend(own_instantiation);
+
+        let ctor_params = ctor_params.subst_ty(&instantiation);
 
         self.args
             .collect_constraints(&ctor_params, context, state, self.span)?;
@@ -109,6 +118,13 @@ impl TypeInference for Constructor {
         self.args
             .insert_inferred_types(type_vars, symbol_table, world)?;
 
+        // the own type arguments must fit the polarities of the own type parameters
+        let (own_type_params, _) = symbol_table.ctor_templates[&self.id].clone();
+        for ty in &mut self.type_args.args {
+            ty.insert_inferred(&Some(self.span), type_vars, symbol_table)?;
+        }
+        self.type_args.is_instance(&own_type_params, symbol_table)?;
+
         Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
     }
 }
@@ -127,6 +143,7 @@ mod test {
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
     use crate::test_common::*;
+    use crate::typing::Error;
     use crate::typing::inference::TypeInference;
     use crate::typing::inference::TypeInferenceState;
     use crate::typing::inference::VariationalConstraint;
@@ -297,5 +314,43 @@ mod test {
             existential_ctor().print_to_string(Default::default()),
             "Mk[B](x)"
         )
+    }
+
+    const ANY: &str = "data Any { Mk[B+](x: B) }\ncodata Box { get: i64 }";
+
+    /// This function infers the types of a constructor term with the declarations `ANY`.
+    fn infer_ctor(term: &str) -> Result<Constructor, Error> {
+        match test_util::infer_term_with_declarations(ANY, term, &TypingContext::default())? {
+            Term::Constructor(ctor) => Ok(ctor),
+            term => panic!("expected a constructor, got {term:?}"),
+        }
+    }
+
+    #[test]
+    fn inference_existential_ctor_with_type_args() {
+        let ctor = infer_ctor("Mk[i64](5)").unwrap();
+        assert_eq!(ctor.type_args.args, vec![Ty::mk_i64()]);
+        assert_eq!(ctor.ty, Some(Ty::mk_decl("Any", TypeArgs::default())));
+    }
+
+    #[test]
+    fn inference_existential_ctor_infers_type_args() {
+        let ctor = infer_ctor("Mk(5)").unwrap();
+        assert_eq!(ctor.type_args.args, vec![Ty::mk_i64()]);
+    }
+
+    #[test]
+    fn inference_existential_ctor_wrong_arity() {
+        let result = infer_ctor("Mk[i64, i64](5)");
+        assert!(matches!(
+            result,
+            Err(Error::WrongNumberOfTypeArguments { .. })
+        ));
+    }
+
+    #[test]
+    fn inference_existential_ctor_wrong_polarity() {
+        let result = infer_ctor("Mk(new { get => 5 })");
+        assert!(matches!(result, Err(Error::PolarityMismatch { .. })));
     }
 }

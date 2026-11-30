@@ -103,16 +103,46 @@ pub fn print_clauses<'a>(
 }
 
 impl Clause {
+    /// This function instantiates the own type parameters of the xtor with the type parameters of
+    /// the clause, e.g., `B` in `Cons[B](x, xs)`, which must be as many.
+    /// - `own_type_params` are the own (existential or universal) type parameters of the xtor.
+    pub fn type_param_instantiation(
+        &self,
+        own_type_params: &TypeParams,
+    ) -> Result<TypeVarMapping, Error> {
+        if self.type_params.bindings.len() != own_type_params.bindings.len() {
+            return Err(Error::WrongNumberOfTypeArguments {
+                span: Some(self.span),
+                expected: own_type_params.bindings.len(),
+                got: self.type_params.bindings.len(),
+            });
+        }
+        Ok(own_type_params
+            .names()
+            .into_iter()
+            .zip(
+                self.type_params
+                    .bindings
+                    .iter()
+                    .map(|name| Ty::mk_decl(name, TypeArgs::default())),
+            )
+            .collect())
+    }
+
     /// This function collects the constraints for a clause of a match or comatch. The arguments of
     /// the xtor are bound to the names of the clause, and the body must have the expected type in
-    /// the outer context extended by these bindings.
+    /// the outer context extended by these bindings. The type parameters of the clause are rigid
+    /// in the clause.
+    /// - `own_type_params` are the own type parameters of the xtor.
     /// - `xtor_params` are the parameters of the xtor, with the type parameters of its type
-    ///   template already instantiated.
+    ///   template and its own type parameters already instantiated (see
+    ///   [`Clause::type_param_instantiation`]).
     /// - `context` is the typing context of the match or comatch.
     /// - `state` is the inference state.
     /// - `expected_ty` is the type the body must have.
     pub fn collect_constraints(
         &mut self,
+        own_type_params: &TypeParams,
         xtor_params: &TypingContext,
         context: &TypingContext,
         state: &mut TypeInferenceState,
@@ -128,18 +158,26 @@ impl Clause {
             .bindings
             .extend(self.context.bindings.iter().cloned());
 
+        state
+            .symbol_table
+            .push_abstract_vars(&self.span, &self.type_params, own_type_params)?;
         self.body
-            .collect_constraints(state, &body_context, expected_ty)
+            .collect_constraints(state, &body_context, expected_ty)?;
+        state.symbol_table.pop_abstract_vars(&self.type_params);
+        Ok(())
     }
 
     /// This function inserts the inferred types into the body and the bindings of a clause, see
-    /// [`TypeInference::insert_inferred_types`].
+    /// [`TypeInference::insert_inferred_types`]. The type parameters of the clause are in scope.
+    /// - `own_type_params` are the own type parameters of the xtor.
     pub fn insert_inferred_types(
         &mut self,
+        own_type_params: &TypeParams,
         type_vars: &TypeVarMapping,
         symbol_table: &mut SymbolTable,
         world: &World,
     ) -> Result<(), Error> {
+        symbol_table.push_abstract_vars(&self.span, &self.type_params, own_type_params)?;
         self.body
             .insert_inferred_types(type_vars, symbol_table, world)?;
         for binding in &mut self.context.bindings {
@@ -147,6 +185,7 @@ impl Clause {
                 .ty
                 .insert_inferred(&self.context.span, type_vars, symbol_table)?;
         }
+        symbol_table.pop_abstract_vars(&self.type_params);
         Ok(())
     }
 }

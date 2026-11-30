@@ -98,32 +98,49 @@ impl TypeInference for Destructor {
             .symbol_table
             .codata_type_of_dtor(&self.id, self.span)?;
 
-        // the type parameters of the codata type are instantiated with the annotated type
-        // arguments or with fresh type variables
-        let instantiation =
-            type_params.instantiate(&self.type_args.args, self.span, &mut state.fresh_names)?;
+        let Some((own_type_params, arg_types, out_type)) =
+            state.symbol_table.dtor_templates.get(&self.id).cloned()
+        else {
+            return Err(Error::Undefined {
+                span: Some(self.span),
+                name: self.id.clone(),
+            });
+        };
 
-        // collecting the expected signature of the dtor
-        let (arg_types, out_type) = match state.symbol_table.dtor_templates.get(&self.id) {
-            Some((_, in_tys, out_ty)) => (
-                in_tys.clone().subst_ty(&instantiation),
-                out_ty.clone().subst_ty(&instantiation),
-            ),
-            None => {
-                return Err(Error::Undefined {
+        // the type arguments are either omitted, or annotated for the type parameters of the codata
+        // type, or annotated for those followed by the own type parameters of the destructor
+        self.type_args.check(&mut state.symbol_table)?;
+        let codata_arity = type_params.bindings.len();
+        let own_arity = own_type_params.bindings.len();
+        let (codata_type_args, own_type_args) = match self.type_args.args.len() {
+            0 => (&[][..], &[][..]),
+            len if len == codata_arity => (&self.type_args.args[..], &[][..]),
+            len if len == codata_arity + own_arity => self.type_args.args.split_at(codata_arity),
+            len => {
+                return Err(Error::WrongNumberOfTypeArguments {
                     span: Some(self.span),
-                    name: self.id.clone(),
+                    expected: codata_arity + own_arity,
+                    got: len,
                 });
             }
         };
 
+        // omitted type arguments are instantiated with fresh type variables, and all of them are
+        // kept to insert the inferred types
+        let mut instantiation =
+            type_params.instantiate(codata_type_args, self.span, &mut state.fresh_names)?;
+        let own_instantiation =
+            own_type_params.instantiate(own_type_args, self.span, &mut state.fresh_names)?;
         let scrutinee_type = Ty::mk_instance(&codata_name, &type_params, &instantiation, None);
+        self.type_args.args = type_params.type_args(&instantiation);
+        self.type_args
+            .args
+            .extend(own_type_params.type_args(&own_instantiation));
+        instantiation.extend(own_instantiation);
 
-        // the type arguments of the codata type are needed after inference, so omitted ones are
-        // replaced by their type variables
-        if let Ty::Decl { type_args, .. } = &scrutinee_type {
-            self.type_args.args.clone_from(&type_args.args);
-        }
+        // collecting the expected signature of the dtor
+        let arg_types = arg_types.subst_ty(&instantiation);
+        let out_type = out_type.subst_ty(&instantiation);
 
         self.scrutinee
             .collect_constraints(state, context, scrutinee_type)?;
@@ -151,6 +168,16 @@ impl TypeInference for Destructor {
             ty.insert_inferred(&Some(self.span), type_vars, symbol_table)?;
         }
 
+        // the own type arguments follow those of the codata type and must fit the polarities of
+        // the own type parameters
+        let (own_type_params, _, _) = symbol_table.dtor_templates[&self.id].clone();
+        let codata_arity = self.type_args.args.len() - own_type_params.bindings.len();
+        TypeArgs {
+            span: self.type_args.span,
+            args: self.type_args.args[codata_arity..].to_vec(),
+        }
+        .is_instance(&own_type_params, symbol_table)?;
+
         self.args
             .insert_inferred_types(type_vars, symbol_table, world)?;
 
@@ -173,6 +200,7 @@ mod destructor_tests {
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
     use crate::test_common::*;
+    use crate::typing::Error;
     use crate::typing::inference::TypeInference;
     use crate::typing::inference::TypeInferenceState;
     use crate::typing::inference::VariationalConstraint;
@@ -422,5 +450,46 @@ mod destructor_tests {
             parser.parse("x.head[i64].head[i64]"),
             Ok(example_2().into())
         );
+    }
+
+    const CONST: &str = "codata Const[A] { run[B+](x: B): A }";
+
+    /// This function infers the types of a destructor term with the declarations `CONST`, in a
+    /// context where `c` is a `Const[i64]`.
+    fn infer_dtor(term: &str) -> Result<Destructor, Error> {
+        let mut ctx = TypingContext::default();
+        ctx.add_var("c", Ty::mk_decl("Const", TypeArgs::mk(vec![Ty::mk_i64()])));
+        match test_util::infer_term_with_declarations(CONST, term, &ctx)? {
+            Term::Destructor(dtor) => Ok(dtor),
+            term => panic!("expected a destructor, got {term:?}"),
+        }
+    }
+
+    #[test]
+    fn inference_universal_dtor_with_all_type_args() {
+        let dtor = infer_dtor("c.run[i64, i64](5)").unwrap();
+        assert_eq!(dtor.type_args.args, vec![Ty::mk_i64(), Ty::mk_i64()]);
+        assert_eq!(dtor.ty, Some(Ty::mk_i64()));
+    }
+
+    #[test]
+    fn inference_universal_dtor_with_codata_type_args() {
+        let dtor = infer_dtor("c.run[i64](5)").unwrap();
+        assert_eq!(dtor.type_args.args, vec![Ty::mk_i64(), Ty::mk_i64()]);
+    }
+
+    #[test]
+    fn inference_universal_dtor_infers_type_args() {
+        let dtor = infer_dtor("c.run(5)").unwrap();
+        assert_eq!(dtor.type_args.args, vec![Ty::mk_i64(), Ty::mk_i64()]);
+    }
+
+    #[test]
+    fn inference_universal_dtor_wrong_arity() {
+        let result = infer_dtor("c.run[i64, i64, i64](5)");
+        assert!(matches!(
+            result,
+            Err(Error::WrongNumberOfTypeArguments { .. })
+        ));
     }
 }

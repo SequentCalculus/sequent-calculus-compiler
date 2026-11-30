@@ -354,4 +354,15 @@ pub enum Error {
         /// the type containing itself
         ty: String,
     },
+    /// A type parameter bound by a clause is used outside of the clause
+    #[error("The type parameter {name} is used outside of the clause that binds it.")]
+    #[diagnostic(code("T-031"))]
+    EscapingTypeParameter {
+        /// source location of the term whose type contains the type parameter
+        #[label]
+        #[derivative(PartialEq = "ignore")]
+        span: Option<SourceSpan>,
+        /// the type parameter
+        name: Name,
+    },
 }

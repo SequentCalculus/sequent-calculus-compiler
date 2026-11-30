@@ -76,6 +76,7 @@ impl TypeInference for Call {
         self.ret_ty = Some(expected_ty.clone());
 
         // omitted type arguments are fresh type variables, which all overloads share
+        self.type_args.check(&mut state.symbol_table)?;
         let explicit_type_args = !self.type_args.args.is_empty();
         if !explicit_type_args {
             let max_arity = signatures

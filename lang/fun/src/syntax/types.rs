@@ -187,11 +187,7 @@ impl Ty {
             name: name.to_string(),
             type_args: TypeArgs {
                 span,
-                args: type_params
-                    .bindings
-                    .iter()
-                    .map(|param| instantiation[&param.name].clone())
-                    .collect(),
+                args: type_params.type_args(instantiation),
             },
         }
     }
@@ -209,7 +205,29 @@ impl Ty {
         if !self.type_var_names().is_empty() {
             return Err(Error::CannotInferType { span: *span });
         }
+        // written types are checked when collecting the constraints, so a type parameter out of
+        // scope must have been inferred from a clause binding it, outside of which it is used
+        if let Some(name) = self.type_param_out_of_scope(symbol_table) {
+            return Err(Error::EscapingTypeParameter { span: *span, name });
+        }
         self.check(span, symbol_table)
+    }
+
+    /// This function returns the name of a type parameter in this type that is not in scope, i.e.,
+    /// a type without type arguments that is neither a type template nor a rigid type variable.
+    fn type_param_out_of_scope(&self, symbol_table: &SymbolTable) -> Option<Name> {
+        match self {
+            Ty::Decl {
+                name, type_args, ..
+            } if type_args.args.is_empty() => (!symbol_table.type_templates.contains_key(name)
+                && !symbol_table.abstract_type_vars.contains_key(name))
+            .then(|| name.clone()),
+            Ty::Decl { type_args, .. } => type_args
+                .args
+                .iter()
+                .find_map(|arg| arg.type_param_out_of_scope(symbol_table)),
+            Ty::I64 { .. } | Ty::TypeVar { .. } => None,
+        }
     }
 
     /// This function inserts the inferred types into the type annotation of a term (see
@@ -495,6 +513,14 @@ impl TypeArgs {
                     });
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// This function checks the well-formedness of all type arguments (see [`Ty::check`]).
+    pub fn check(&self, symbol_table: &mut SymbolTable) -> Result<(), Error> {
+        for ty in &self.args {
+            ty.check(&self.span, symbol_table)?;
         }
         Ok(())
     }

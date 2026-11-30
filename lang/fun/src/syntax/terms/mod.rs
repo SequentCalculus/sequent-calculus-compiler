@@ -220,11 +220,12 @@ impl UsedBinders for Term {
 #[cfg(feature = "test-common")]
 pub mod test_util {
     use crate::{
+        parser::fun,
         syntax::{Term, TypingContext},
         typing::{
             Error,
             inference::{TypeInference, TypeInferenceState, solve_inference_constraints},
-            symbol_table::SymbolTable,
+            symbol_table::{SymbolTable, build_symbol_table},
         },
     };
 
@@ -249,5 +250,23 @@ pub mod test_util {
 
         let (type_vars, world) = solve_inference_constraints(constraints, &choices)?;
         term.insert_inferred_types(&type_vars, &mut symbol_table, &world)
+    }
+
+    /// This function parses a term and infers its types in the given context, with the symbol
+    /// table of the given declarations (see [`infer_term`]).
+    pub fn infer_term_with_declarations(
+        declarations: &str,
+        term: &str,
+        context: &TypingContext,
+    ) -> Result<Term, Error> {
+        let program = fun::ProgParser::new()
+            .parse(declarations)
+            .expect("the declarations should parse");
+        let mut symbol_table = build_symbol_table(&program)?;
+        let mut term = fun::TermParser::new()
+            .parse(term)
+            .expect("the term should parse");
+        infer_term(&mut term, &mut symbol_table, context)?;
+        Ok(term)
     }
 }

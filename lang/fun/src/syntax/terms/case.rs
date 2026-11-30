@@ -95,6 +95,7 @@ impl TypeInference for Case {
 
         // the type parameters of the data type are instantiated with the annotated type arguments
         // or with fresh type variables
+        self.type_args.check(&mut state.symbol_table)?;
         let instantiation =
             type_params.instantiate(&self.type_args.args, self.span, &mut state.fresh_names)?;
 
@@ -111,18 +112,28 @@ impl TypeInference for Case {
                 });
             }
 
-            let ctor_params = match state.symbol_table.ctor_templates.get(&clause.xtor) {
-                Some((_, params)) => params.clone().subst_ty(&instantiation),
-                None => {
-                    return Err(Error::Undefined {
-                        span: Some(self.span),
-                        name: clause.xtor.clone(),
-                    });
-                }
+            let Some((own_type_params, ctor_params)) =
+                state.symbol_table.ctor_templates.get(&clause.xtor).cloned()
+            else {
+                return Err(Error::Undefined {
+                    span: Some(self.span),
+                    name: clause.xtor.clone(),
+                });
             };
 
+            // the own type parameters of the constructor are bound by the clause
+            let mut clause_instantiation = instantiation.clone();
+            clause_instantiation.extend(clause.type_param_instantiation(&own_type_params)?);
+            let ctor_params = ctor_params.subst_ty(&clause_instantiation);
+
             // every clause must have the same out type, the expected type of the whole case block
-            clause.collect_constraints(&ctor_params, context, state, expected_ty.clone())?;
+            clause.collect_constraints(
+                &own_type_params,
+                &ctor_params,
+                context,
+                state,
+                expected_ty.clone(),
+            )?;
         }
 
         check_and_order_clauses(
@@ -151,7 +162,8 @@ impl TypeInference for Case {
             .insert_inferred_types(type_vars, symbol_table, world)?;
 
         for clause in &mut self.clauses {
-            clause.insert_inferred_types(type_vars, symbol_table, world)?;
+            let (own_type_params, _) = symbol_table.ctor_templates[&clause.xtor].clone();
+            clause.insert_inferred_types(&own_type_params, type_vars, symbol_table, world)?;
         }
 
         Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
@@ -447,5 +459,66 @@ mod test {
             parser.parse("x.case[i64,i64] { Tup(x,y) => 2 }"),
             Ok(example_tup().into())
         );
+    }
+
+    const EX: &str = "data Ex { Pack[B+](x: B, y: B) }";
+
+    /// This function infers the types of a match with the declarations `EX`, in a context where
+    /// `e` is an `Ex`.
+    fn infer_case(term: &str) -> Result<Case, Error> {
+        let mut ctx = TypingContext::default();
+        ctx.add_var("e", Ty::mk_decl("Ex", TypeArgs::default()));
+        match test_util::infer_term_with_declarations(EX, term, &ctx)? {
+            Term::Case(case) => Ok(case),
+            term => panic!("expected a match, got {term:?}"),
+        }
+    }
+
+    #[test]
+    fn inference_existential_clause() {
+        let case = infer_case("e.case { Pack[C](x, y) => 0 }").unwrap();
+        let rigid = Ty::mk_decl("C", TypeArgs::default());
+        let clause_types: Vec<Ty> = case.clauses[0]
+            .context
+            .bindings
+            .iter()
+            .map(|binding| binding.ty.clone())
+            .collect();
+        assert_eq!(clause_types, vec![rigid.clone(), rigid]);
+    }
+
+    #[test]
+    fn inference_existential_clause_is_rigid() {
+        let result = infer_case("e.case { Pack[C](x, y) => x + 1 }");
+        assert!(matches!(result, Err(Error::ConflictingTypes { .. })));
+    }
+
+    #[test]
+    fn inference_existential_clause_wrong_arity() {
+        let result = infer_case("e.case { Pack(x, y) => 0 }");
+        assert!(matches!(
+            result,
+            Err(Error::WrongNumberOfTypeArguments { .. })
+        ));
+    }
+
+    #[test]
+    fn inference_escaping_existential() {
+        let result = infer_case("e.case { Pack[C](x, y) => x }");
+        assert!(matches!(
+            result,
+            Err(Error::EscapingTypeParameter { name, .. }) if name == "C"
+        ));
+    }
+
+    #[test]
+    fn inference_existential_clause_cannot_shadow_type_param() {
+        let result = fun::ProgParser::new()
+            .parse(&format!(
+                "{EX}\ndef f[C+](e: Ex): i64 {{ e.case {{ Pack[C](x, y) => 0 }} }}"
+            ))
+            .unwrap()
+            .check();
+        assert!(matches!(result, Err(Error::DefinedMultipleTimes { .. })));
     }
 }
