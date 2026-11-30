@@ -1,4 +1,4 @@
-//! This module defines programs in Core.
+//! This module defines programs in Fun.
 
 use printer::*;
 use std::collections::{HashMap, HashSet};
@@ -14,12 +14,14 @@ pub struct Program {
 }
 
 /// This struct defines a typechecked module created from a [`Program`] by checking each contained
-/// [`Declaration`]. The checked module only contans monomorphic instances of data and codata types.
+/// [`Declaration`]. The checked module contains the data and codata types used by the program,
+/// which are still polymorphic, and the top-level functions with all types inferred and overloaded
+/// functions renamed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedProgram {
-    /// Checked data type instances
+    /// Checked data types used by the program
     pub data_types: Vec<Data>,
-    /// Checked codata type instances
+    /// Checked codata types used by the program
     pub codata_types: Vec<Codata>,
     /// Checked top-level functions
     pub defs: Vec<Def>,

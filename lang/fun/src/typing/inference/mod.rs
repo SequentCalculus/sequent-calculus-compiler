@@ -1,10 +1,22 @@
-//! This module implements type inference with overload resolution for Fun. It proceeds in three phases:
+//! This module implements type inference with overload resolution for Fun. It proceeds in these
+//! phases:
 //! - [`TypeInference::collect_constraints`] collects variational constraints, where each call of
 //!   an overloaded function introduces a choice between its overloads ([`constraints`]),
 //! - [`unify_variational`] solves these constraints into conditional solutions and conflicts
 //!   ([`unification`]),
 //! - [`select_world`] selects the unique combination of overloads without conflicts
-//!   ([`resolution`]).
+//!   ([`resolution`]),
+//! - [`solve_inference_constraints`] computes the types of the type variables in this world
+//!   ([`solve`]),
+//! - [`TypeInference::insert_inferred_types`] inserts these types into the terms.
+//!
+//! Type parameters are [`Ty::Decl`]s without type arguments and rigid, i.e., only equal to
+//! themselves, whereas [`Ty::TypeVar`]s are the unknowns of the inference. Each use of a generic
+//! definition, constructor or destructor instantiates its type parameters with the given type
+//! arguments or with fresh type variables. Inserting the inferred types writes the type arguments
+//! back into the term, where the later stages of the compiler need them, and checks their
+//! polarities. A type parameter bound by a clause that appears outside of the clause has escaped
+//! it, which inserting the inferred types reports.
 
 use std::{collections::HashMap, rc::Rc};
 

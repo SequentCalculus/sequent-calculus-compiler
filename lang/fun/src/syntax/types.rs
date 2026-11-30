@@ -14,10 +14,9 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt;
 
-/// This enum encodes the monomorphic types of AxCut. They are either integers, or instances of
-/// user-declared type templates, or, during typechecking, type parameters standing for a
-/// monomorphic type. They are never type templates and after typechecking also cannot be type
-/// parameters anymore since then all of them are instantiated.
+/// This enum encodes the types of Fun. They are either integers, or instances of user-declared type
+/// templates, or type parameters, which are rigid. During type inference, they can also be type
+/// variables, which are replaced by the inferred types afterwards. Types are never type templates.
 #[derive(Derivative, Debug, Clone)]
 #[derivative(PartialEq, Eq)]
 pub enum Ty {
