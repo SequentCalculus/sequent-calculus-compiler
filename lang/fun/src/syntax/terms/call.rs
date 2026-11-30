@@ -75,12 +75,32 @@ impl TypeInference for Call {
         };
         self.ret_ty = Some(expected_ty.clone());
 
+        // omitted type arguments are fresh type variables, which all overloads share
+        let explicit_type_args = !self.type_args.args.is_empty();
+        if !explicit_type_args {
+            let max_arity = signatures
+                .iter()
+                .map(|(type_params, _, _)| type_params.bindings.len())
+                .max()
+                .unwrap_or(0);
+            self.type_args.args = (0..max_arity)
+                .map(|_| state.fresh_names.fresh_ty_var())
+                .collect();
+        }
+
         match signatures.as_slice() {
             [] => panic!("encountered a function definition with no signature(s)"),
-            [(_, params, ret_ty)] => {
-                self.collect_call_constraints(params, ret_ty, state, context, expected_ty)
+            [signature] => {
+                let (params, ret_ty) = self.instantiate_signature(signature, explicit_type_args)?;
+                self.collect_call_constraints(&params, &ret_ty, state, context, expected_ty)
             }
-            _ => self.collect_overloaded_call_constraints(&signatures, state, context, expected_ty),
+            _ => self.collect_overloaded_call_constraints(
+                &signatures,
+                explicit_type_args,
+                state,
+                context,
+                expected_ty,
+            ),
         }
     }
 
@@ -92,12 +112,29 @@ impl TypeInference for Call {
     ) -> Result<(), Error> {
         self.args
             .insert_inferred_types(type_vars, symbol_table, world)?;
-        if let Some(choice) = &self.choice_id {
-            let index = world.get(choice).expect(
+
+        let overload = self.choice_id.map_or(0, |choice| {
+            *world.get(&choice).expect(
                 "Although the function call had a choice_id, the choice id was not in the world",
-            );
-            // insert the individual name of the function, if it is overloaded
-            self.name = symbol_table::overload_name(&self.name, index);
+            )
+        });
+
+        // the type arguments are those of the selected overload, which uses only the first of
+        // the shared type variables, and they must fit the polarities of its type parameters
+        let (type_params, _, _) = &symbol_table
+            .defs
+            .get(&self.name)
+            .expect("Although the called function was found when collecting the constraints, it was not in the symbol table")[overload];
+        let type_params = type_params.clone();
+        self.type_args.args.truncate(type_params.bindings.len());
+        for ty in &mut self.type_args.args {
+            ty.insert_inferred(&Some(self.span), type_vars, symbol_table)?;
+        }
+        self.type_args.is_instance(&type_params, symbol_table)?;
+
+        // insert the individual name of the function, if it is overloaded
+        if self.choice_id.is_some() {
+            self.name = symbol_table::overload_name(&self.name, &overload);
         }
 
         Ty::insert_inferred_annotation(&mut self.ret_ty, self.span, type_vars, symbol_table)
@@ -105,6 +142,35 @@ impl TypeInference for Call {
 }
 
 impl Call {
+    /// This function instantiates the type parameters of a signature with the type arguments of
+    /// the call and returns the instantiated parameters and return type. Explicit type arguments
+    /// must match the number of type parameters. Otherwise, the type arguments are the shared
+    /// fresh type variables, of which the signature uses as many as it has type parameters.
+    fn instantiate_signature(
+        &self,
+        (type_params, params, ret_ty): &(TypeParams, TypingContext, Ty),
+        explicit_type_args: bool,
+    ) -> Result<(TypingContext, Ty), Error> {
+        let arity = type_params.bindings.len();
+        if explicit_type_args && self.type_args.args.len() != arity {
+            return Err(Error::WrongNumberOfTypeArguments {
+                span: Some(self.span),
+                expected: arity,
+                got: self.type_args.args.len(),
+            });
+        }
+
+        let instantiation: TypeVarMapping = type_params
+            .names()
+            .into_iter()
+            .zip(self.type_args.args.iter().cloned())
+            .collect();
+        Ok((
+            params.clone().subst_ty(&instantiation),
+            ret_ty.clone().subst_ty(&instantiation),
+        ))
+    }
+
     /// This function collects the constraints for the call of a function that is not overloaded.
     /// - `params` are the parameters of the function.
     /// - `ret_ty` is the return type of the function.
@@ -130,13 +196,15 @@ impl Call {
     /// This function collects the constraints for the call of an overloaded function. The call
     /// introduces a choice between the overloads, and the constraints linking the arguments and
     /// the return type to the signature of an overload hold only if this overload is selected.
-    /// - `signatures` are the parameters and return types of all overloads.
+    /// - `signatures` are the type parameters, parameters and return types of all overloads.
+    /// - `explicit_type_args` is whether the type arguments of the call are given explicitly.
     /// - `state` is the inference state.
     /// - `context` is the typing context of the call.
     /// - `expected_ty` is the type the call must have.
     fn collect_overloaded_call_constraints(
         &mut self,
         signatures: &[(TypeParams, TypingContext, Ty)],
+        explicit_type_args: bool,
         state: &mut TypeInferenceState,
         context: &TypingContext,
         expected_ty: Ty,
@@ -161,7 +229,21 @@ impl Call {
         }
 
         // the constraints are created for every alternative, and marked with the alternative made
-        for (alternative, (_, params, ret_ty)) in signatures.iter().enumerate() {
+        for (alternative, signature) in signatures.iter().enumerate() {
+            // explicit type arguments rule out the overloads with a different number of type
+            // parameters
+            let (params, ret_ty) = match self.instantiate_signature(signature, explicit_type_args) {
+                Ok(instance) => instance,
+                Err(error) => {
+                    state.constraints.push(VariationalConstraint::impossible_if(
+                        choice,
+                        alternative,
+                        error,
+                    ));
+                    continue;
+                }
+            };
+
             // marking impossible overloads because of the arity mismatch
             if arg_types.len() != params.bindings.len() {
                 state.constraints.push(VariationalConstraint::impossible_if(
@@ -246,6 +328,7 @@ mod test {
     use printer::Print;
 
     use crate::parser::fun;
+    use crate::syntax::program::CheckedProgram;
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
     use crate::typing::inference::TypeInference;
@@ -399,5 +482,113 @@ mod test {
     fn parse_extended() {
         let parser = fun::TermParser::new();
         assert_eq!(parser.parse("foo(2, a)"), Ok(example_extended().into()));
+    }
+
+    /// This function parses and checks a program.
+    fn check(program: &str) -> Result<CheckedProgram, Error> {
+        fun::ProgParser::new().parse(program).unwrap().check()
+    }
+
+    /// This function returns the body of a definition in a checked program.
+    fn body_of(checked: &CheckedProgram, name: &str) -> Term {
+        checked
+            .defs
+            .iter()
+            .find(|def| def.name == name)
+            .unwrap()
+            .body
+            .clone()
+    }
+
+    /// This function returns the call that is the body of `main` in a checked program.
+    fn main_call(checked: &CheckedProgram) -> Call {
+        match body_of(checked, "main") {
+            Term::Call(call) => call,
+            body => panic!("expected a call, got {body:?}"),
+        }
+    }
+
+    const ID: &str = "def id[A+](x: A): A { x }\n";
+
+    #[test]
+    fn inference_generic_call_infers_type_args() {
+        let checked = check(&format!("{ID}def main(): i64 {{ id(5) }}")).unwrap();
+        assert_eq!(main_call(&checked).type_args.args, vec![Ty::mk_i64()]);
+    }
+
+    #[test]
+    fn inference_generic_call_with_explicit_type_args() {
+        let checked = check(&format!("{ID}def main(): i64 {{ id[i64](5) }}")).unwrap();
+        assert_eq!(main_call(&checked).type_args.args, vec![Ty::mk_i64()]);
+    }
+
+    #[test]
+    fn inference_explicit_type_arg_conflicts_with_argument() {
+        let result = check(&format!(
+            "data Unit {{ U }}\n{ID}def main(): i64 {{ id[Unit](5) }}"
+        ));
+        assert!(matches!(result, Err(Error::ConflictingTypes { .. })));
+    }
+
+    #[test]
+    fn inference_inferred_type_arg_with_wrong_polarity_fails() {
+        let result = check(&format!(
+            "codata Box {{ get: i64 }}\n{ID}def main(): i64 {{ id(new {{ get => 5 }}).get }}"
+        ));
+        assert!(matches!(result, Err(Error::PolarityMismatch { .. })));
+    }
+
+    #[test]
+    fn inference_type_args_for_non_generic_function_fail() {
+        let result = check("def f(x: i64): i64 { x }\ndef main(): i64 { f[i64](5) }");
+        assert!(matches!(
+            result,
+            Err(Error::WrongNumberOfTypeArguments { .. })
+        ));
+    }
+
+    #[test]
+    fn inference_polymorphic_recursion() {
+        let checked = check(
+            "data Pair[A, B] { Tup(a: A, b: B) }\n\
+             def depth[A+](n: i64, x: A): i64 { if n == 0 { 0 } else { depth(n - 1, Tup(x, x)) } }\n\
+             def main(): i64 { depth(3, 5) }",
+        )
+        .unwrap();
+        assert_eq!(main_call(&checked).type_args.args, vec![Ty::mk_i64()]);
+
+        let Term::IfC(ifc) = body_of(&checked, "depth") else {
+            panic!("expected an if in the body of depth");
+        };
+        let Term::Call(recursive_call) = &*ifc.elsec else {
+            panic!("expected the recursive call in the else branch");
+        };
+        let param = Ty::mk_decl("A", TypeArgs::default());
+        assert_eq!(
+            recursive_call.type_args.args,
+            vec![Ty::mk_decl(
+                "Pair",
+                TypeArgs::mk(vec![param.clone(), param])
+            )]
+        );
+    }
+
+    const OVERLOADED_ID: &str = "def f(x: i64): i64 { x }\ndef f[A+](x: A): A { x }\n";
+
+    #[test]
+    fn inference_explicit_type_args_select_generic_overload() {
+        let checked = check(&format!("{OVERLOADED_ID}def main(): i64 {{ f[i64](5) }}")).unwrap();
+        let call = main_call(&checked);
+        assert_eq!(call.name, "f_1");
+        assert_eq!(call.type_args.args, vec![Ty::mk_i64()]);
+    }
+
+    #[test]
+    fn inference_generic_and_non_generic_overload_are_ambiguous() {
+        let result = check(&format!("{OVERLOADED_ID}def main(): i64 {{ f(5) }}"));
+        assert!(matches!(
+            result,
+            Err(Error::AmbiguousOverloadResolution { .. })
+        ));
     }
 }
