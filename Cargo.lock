@@ -1432,6 +1432,7 @@ dependencies = [
  "basic-toml",
  "driver",
  "fun",
+ "optimizations",
  "scc-core-lang",
  "scc-core-macros",
  "scc-printer",

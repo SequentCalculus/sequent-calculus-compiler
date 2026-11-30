@@ -17,8 +17,8 @@ impl Budget {
         }
     }
 
-    fn decr(&self) {
-        self.remaining.replace(self.remaining.get() - 1);
+    fn decr(&self, by: i32) {
+        self.remaining.replace(self.remaining.get() - by);
     }
 
     fn get(&self) -> i32 {

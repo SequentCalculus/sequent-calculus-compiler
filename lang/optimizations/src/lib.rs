@@ -26,8 +26,8 @@ pub fn optimize(prog: &mut Prog, mode: &OptMode) {
             // TODO: what is a good order of these passes?
             for _run in 0..*passes {
                 dead_code(prog);
-                eliminate(prog);
                 inline(prog);
+                eliminate(prog);
             }
         }
         OptMode::EliminateOnly => eliminate(prog),

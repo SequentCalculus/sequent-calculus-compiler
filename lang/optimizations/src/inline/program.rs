@@ -14,12 +14,13 @@ use super::{
 };
 
 pub fn inline(prog: &mut Prog) {
+    //TODO: inline all exactly used once defs first
     prog.use_defs_and_max_id(|defs, mut max_id| {
         let mut def_map: HashMap<Identifier, DefWithLen> = HashMap::with_capacity(defs.len());
-        def_map.extend(defs.iter().enumerate().map(|(i, def)| {
+        for (i, def) in defs.iter().enumerate() {
             let len = def.body.len();
-            (def.name.clone(), DefWithLen { index: i, len })
-        }));
+            def_map.insert(def.name.clone(), DefWithLen { index: i, len});
+        }
 
         let inlined_defs = inline_bfs(&defs, &def_map, &mut max_id);
         (inlined_defs, max_id)
@@ -34,20 +35,20 @@ fn inline_bfs(
 ) -> Vec<Def> {
     // This makes the pass do way more work
     let mut queue_defs = defs.to_owned();
-    let size_limit = 1000;
     let mut queue: VecDeque<(&mut Statement, Budget)> = queue_defs
         .iter_mut()
-        .map(|d| (&mut d.body, Budget::new(size_limit)))
+        .map(|d| (&mut d.body, Budget::new(def_map[&d.name].len)))
         .collect();
     while let Some((stmt, budget)) = queue.pop_front() {
         if budget.get() <= 0 {
-            break;
+            continue;
         }
         match stmt {
             Statement::Call(call) => {
                 let mut callee_info;
                 let mut callee;
                 let mut visited: HashSet<ID> = HashSet::new();
+                let mut cycle = false;
                 // Special case: A circular chain of calls, which would never decrease the budget
                 loop {
                     visited.insert(call.label.id);
@@ -57,26 +58,30 @@ fn inline_bfs(
                         break;
                     };
                     if visited.contains(&chain_call.label.id) {
-                        budget.remaining.replace(0);
+                        cycle = true;
                         break;
                     }
-                    let arg_iter = chain_call.args.bindings.iter().map(|a| a.var.clone());
+                    let arg_iter = call.args.bindings.iter().map(|a| a.var.clone());
                     let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
                     let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
                     *call = chain_call.clone().subst_sim(&subst);
                 }
 
-                if callee_info.len <= budget.get() {
+                let growth = callee_info.len - 1;
+                if growth <= budget.get() {
+                    budget.decr(growth);
                     let arg_iter = call.args.bindings.iter().map(|a| a.var.clone());
                     let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
                     let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
-                    let subst_body = callee.body.subst_sim(&subst);
-                    *stmt = subst_body.uniquify_bound_vars(&mut HashMap::new(), max_id);
-                    queue.push_back((stmt, budget));
+                    let mut renaming = HashMap::from_iter(subst);
+                    let unique_body = callee.body.uniquify_bound_vars(&mut renaming, max_id);
+                    *stmt = unique_body;
+                    if !cycle {
+                        queue.push_back((stmt, budget));
+                    }
                 }
             }
             Statement::Create(create) => {
-                budget.decr();
                 for clause in create.clauses.iter_mut() {
                     let body: &mut Statement = Rc::make_mut(&mut clause.body);
                     queue.push_back((body, budget.clone()));
@@ -85,41 +90,34 @@ fn inline_bfs(
                 queue.push_back((next, budget));
             }
             Statement::Switch(switch) => {
-                budget.decr();
                 for clause in switch.clauses.iter_mut() {
                     let body: &mut Statement = Rc::make_mut(&mut clause.body);
                     queue.push_back((body, budget.clone()));
                 }
             }
             Statement::IfC(ifc) => {
-                budget.decr();
                 let thn: &mut Statement = Rc::make_mut(&mut ifc.thenc);
                 let els: &mut Statement = Rc::make_mut(&mut ifc.elsec);
                 queue.push_back((thn, budget.clone()));
                 queue.push_back((els, budget.clone()));
             }
             Statement::Substitute(subst) => {
-                budget.decr();
                 let next: &mut Statement = Rc::make_mut(&mut subst.next);
                 queue.push_back((next, budget));
             }
             Statement::Let(l) => {
-                budget.decr();
                 let next: &mut Statement = Rc::make_mut(&mut l.next);
                 queue.push_back((next, budget));
             }
             Statement::Literal(lit) => {
-                budget.decr();
                 let next: &mut Statement = Rc::make_mut(&mut lit.next);
                 queue.push_back((next, budget));
             }
             Statement::Op(op) => {
-                budget.decr();
                 let next: &mut Statement = Rc::make_mut(&mut op.next);
                 queue.push_back((next, budget));
             }
             Statement::PrintI64(print) => {
-                budget.decr();
                 let next: &mut Statement = Rc::make_mut(&mut print.next);
                 queue.push_back((next, budget));
             }

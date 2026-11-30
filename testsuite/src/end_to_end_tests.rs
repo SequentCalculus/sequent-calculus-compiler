@@ -128,14 +128,24 @@ impl EndToEndTest {
 
 pub fn run_tests(tests: &Vec<EndToEndTest>) -> Vec<TestResult> {
     let mut results = vec![];
-    let mut driver = Driver::new();
+    let mut opt_driver = Driver::new();
+    let mut no_opt_driver = Driver::new_with_opt_mode(optimizations::OptMode::None);
 
     for test in tests {
+        let mut no_opt_test = test.clone();
+        no_opt_test.name += " no-opt";
+
         #[cfg(target_arch = "aarch64")]
-        results.push(test.run_aarch64(&mut driver));
+        {
+            results.push(test.run_aarch64(&mut opt_driver));
+            results.push(no_opt_test.run_aarch64(&mut no_opt_driver));
+        }
 
         #[cfg(target_arch = "x86_64")]
-        results.push(test.run_x86_64(&mut driver));
+        {
+            results.push(test.run_x86_64(&mut opt_driver));
+            results.push(no_opt_test.run_x86_64(&mut no_opt_driver));
+        }
     }
 
     results

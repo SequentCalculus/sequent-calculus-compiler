@@ -23,8 +23,9 @@ basic-toml = { version = "0.1.9" }
 serde      = { version = "1.0.217", features = ["derive"]}
 
 # Workspace members
-driver    = { workspace = true }
-fun       = { workspace = true }
-printer   = { workspace = true }
-core_lang = { workspace = true }
-core_macros    = { workspace = true }
+driver.workspace = true
+fun.workspace = true
+printer.workspace = true
+core_lang.workspace = true
+core_macros.workspace = true
+optimizations.workspace = true
