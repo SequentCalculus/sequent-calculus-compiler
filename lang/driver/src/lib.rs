@@ -510,7 +510,6 @@ impl Driver {
         }
 
         let mut shrunk = self.shrunk(path)?;
-<<<<<<< HEAD
         let start = Instant::now();
         optimize(&mut shrunk, &self.opt_mode);
         self.record_stage("optimize", start.elapsed());
