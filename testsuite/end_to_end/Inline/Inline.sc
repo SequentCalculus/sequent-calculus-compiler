@@ -47,25 +47,41 @@ def callMain(): i64 {
     main()
 }
 
+def chainCallLoop3(): i64 {
+    chainCallLoop1()
+}
+
+def chainCallLoop2(): i64 {
+    chainCallLoop3()
+}
+
+def chainCallLoop1(): i64 {
+    chainCallLoop2()
+}
+
 def main(): i64 {
     if 2 == 1 {
         callMain()
     } else {
-        let comp: Comp = new {
-            calc(init) =>
-                let not_really_used: i64 = init;
-                let used_once: i64 = 1 + 1;
-                let unused_comp: i64 = not_really_used + 3;
-                getsInlined(unused_comp) + used_once
-        };
-        let wrapped: Wrapped = Wrap(1);
-        wrapped.case {
-            Wrap(value) =>
-                let x: i64 = comp.calc(value);
-                odd(x).case {
-                    True => println_i64(7); 7,
-                    False => println_i64(fac(3)); 6
-                }
+        if 3 == 1 {
+            chainCallLoop1()
+        } else {
+            let comp: Comp = new {
+                calc(init) =>
+                    let not_really_used: i64 = init;
+                    let used_once: i64 = 1 + 1;
+                    let unused_comp: i64 = not_really_used + 3;
+                    getsInlined(unused_comp) + used_once
+            };
+            let wrapped: Wrapped = Wrap(1);
+            wrapped.case {
+                Wrap(value) =>
+                    let x: i64 = comp.calc(value);
+                    odd(x).case {
+                        True => println_i64(7); 7,
+                        False => println_i64(fac(3)); 6
+                    }
+            }
         }
     }
 }

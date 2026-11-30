@@ -1,37 +1,131 @@
-use axcut::syntax::{Def, Identifier, Prog};
-use std::collections::HashMap;
+use axcut::{
+    syntax::{Def, ID, Identifier, Prog, Statement},
+    traits::substitution::Subst,
+};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    rc::Rc,
+};
 
-use crate::inline::{Inline, Mark, Occurrences};
+use super::{
+    Budget,
+    length::{DefWithLen, Length},
+    uniquify_bound_vars::UniquifyBoundVars,
+};
 
-/// Inlines all definitions with 0 or 1 textual occurrences
-/// Inlines (/removes) all bindings that are not used
 pub fn inline(prog: &mut Prog) {
-    let original_order: HashMap<Identifier, usize> = prog
-        .defs
-        .iter()
-        .enumerate()
-        .map(|(i, d)| (d.name.clone(), i))
+    prog.use_defs_and_max_id(|defs, mut max_id| {
+        let mut def_map: HashMap<Identifier, DefWithLen> = HashMap::with_capacity(defs.len());
+        def_map.extend(defs.iter().enumerate().map(|(i, def)| {
+            let len = def.body.len();
+            (def.name.clone(), DefWithLen { index: i, len })
+        }));
+
+        let inlined_defs = inline_bfs(&defs, &def_map, &mut max_id);
+        (inlined_defs, max_id)
+    });
+}
+
+/// Inlines into definitions up to a certain size limit using BFS
+fn inline_bfs(
+    defs: &[Def],
+    def_map: &HashMap<Identifier, DefWithLen>,
+    max_id: &mut usize,
+) -> Vec<Def> {
+    // This makes the pass do way more work
+    let mut queue_defs = defs.to_owned();
+    let size_limit = 1000;
+    let mut queue: VecDeque<(&mut Statement, Budget)> = queue_defs
+        .iter_mut()
+        .map(|d| (&mut d.body, Budget::new(size_limit)))
         .collect();
-    let defs = std::mem::take(&mut prog.defs);
-    let mut def_map: HashMap<Identifier, Def> = HashMap::with_capacity(defs.len());
-    let mut def_iter = defs.into_iter();
-    let entry = def_iter.next().expect("Entry point should be defined");
-    let entry_ident = entry.name.clone();
-    def_map.insert(entry_ident.clone(), entry);
-    def_map.extend(def_iter.map(|def| (def.name.clone(), def)));
+    while let Some((stmt, budget)) = queue.pop_front() {
+        if budget.get() <= 0 {
+            break;
+        }
+        match stmt {
+            Statement::Call(call) => {
+                let mut callee_info;
+                let mut callee;
+                let mut visited: HashSet<ID> = HashSet::new();
+                // Special case: A circular chain of calls, which would never decrease the budget
+                loop {
+                    visited.insert(call.label.id);
+                    callee_info = def_map.get(&call.label).unwrap();
+                    callee = defs[callee_info.index].clone();
+                    let Statement::Call(chain_call) = &callee.body else {
+                        break;
+                    };
+                    if visited.contains(&chain_call.label.id) {
+                        budget.remaining.replace(0);
+                        break;
+                    }
+                    let arg_iter = chain_call.args.bindings.iter().map(|a| a.var.clone());
+                    let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
+                    let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
+                    *call = chain_call.clone().subst_sim(&subst);
+                }
 
-    let entry = def_map.get(&entry_ident).unwrap();
-    let mut occurrences: HashMap<Identifier, Mark> = HashMap::new();
-    occurrences.insert(entry_ident.clone(), Mark::Retain);
-    entry.body.label_occurrences(&def_map, &mut occurrences);
+                if callee_info.len <= budget.get() {
+                    let arg_iter = call.args.bindings.iter().map(|a| a.var.clone());
+                    let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
+                    let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
+                    let subst_body = callee.body.subst_sim(&subst);
+                    *stmt = subst_body.uniquify_bound_vars(&mut HashMap::new(), max_id);
+                    queue.push_back((stmt, budget));
+                }
+            }
+            Statement::Create(create) => {
+                budget.decr();
+                for clause in create.clauses.iter_mut() {
+                    let body: &mut Statement = Rc::make_mut(&mut clause.body);
+                    queue.push_back((body, budget.clone()));
+                }
+                let next: &mut Statement = Rc::make_mut(&mut create.next);
+                queue.push_back((next, budget));
+            }
+            Statement::Switch(switch) => {
+                budget.decr();
+                for clause in switch.clauses.iter_mut() {
+                    let body: &mut Statement = Rc::make_mut(&mut clause.body);
+                    queue.push_back((body, budget.clone()));
+                }
+            }
+            Statement::IfC(ifc) => {
+                budget.decr();
+                let thn: &mut Statement = Rc::make_mut(&mut ifc.thenc);
+                let els: &mut Statement = Rc::make_mut(&mut ifc.elsec);
+                queue.push_back((thn, budget.clone()));
+                queue.push_back((els, budget.clone()));
+            }
+            Statement::Substitute(subst) => {
+                budget.decr();
+                let next: &mut Statement = Rc::make_mut(&mut subst.next);
+                queue.push_back((next, budget));
+            }
+            Statement::Let(l) => {
+                budget.decr();
+                let next: &mut Statement = Rc::make_mut(&mut l.next);
+                queue.push_back((next, budget));
+            }
+            Statement::Literal(lit) => {
+                budget.decr();
+                let next: &mut Statement = Rc::make_mut(&mut lit.next);
+                queue.push_back((next, budget));
+            }
+            Statement::Op(op) => {
+                budget.decr();
+                let next: &mut Statement = Rc::make_mut(&mut op.next);
+                queue.push_back((next, budget));
+            }
+            Statement::PrintI64(print) => {
+                budget.decr();
+                let next: &mut Statement = Rc::make_mut(&mut print.next);
+                queue.push_back((next, budget));
+            }
+            Statement::Invoke(_) | Statement::Exit(_) | Statement::Unreachable(_) => {}
+        }
+    }
 
-    let mut entry = def_map.remove(&entry_ident).unwrap();
-    entry.body = entry
-        .body
-        .inline(&mut prog.defs, &mut def_map, &occurrences)
-        .result;
-    prog.defs.push(entry);
-
-    // restore the order of definitions
-    prog.defs.sort_unstable_by_key(|d| original_order[&d.name]);
+    queue_defs
 }

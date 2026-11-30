@@ -2,8 +2,11 @@
 
 use axcut::syntax::Prog;
 
-use crate::{eliminate::program::eliminate, inline::program::inline};
+use crate::{
+    dead_code::program::dead_code, eliminate::program::eliminate, inline::program::inline,
+};
 
+mod dead_code;
 mod eliminate;
 mod inline;
 
@@ -13,20 +16,23 @@ pub enum OptMode {
     Normal(u64),
     InlineOnly,
     EliminateOnly,
+    DeadCodeOnly,
+    None,
 }
 
 pub fn optimize(prog: &mut Prog, mode: &OptMode) {
     match mode {
         OptMode::Normal(passes) => {
-            // Inline first to not do cut elimination for clearly unused defs
-            // Inline last to not have unnecessarily lifted clauses left
+            // TODO: what is a good order of these passes?
             for _run in 0..*passes {
-                inline(prog);
+                dead_code(prog);
                 eliminate(prog);
+                inline(prog);
             }
-            inline(prog);
         }
         OptMode::EliminateOnly => eliminate(prog),
         OptMode::InlineOnly => inline(prog),
+        OptMode::DeadCodeOnly => dead_code(prog),
+        OptMode::None => {}
     }
 }
