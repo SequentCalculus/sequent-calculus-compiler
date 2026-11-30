@@ -1,7 +1,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use axcut::syntax::{ID, Statement};
-use replace_with::replace_with_or_abort; 
+use replace_with::replace_with_or_abort;
 
 pub trait DeadBindings {
     fn dead_bindings(self, free: &mut HashSet<ID>) -> Self;
@@ -16,23 +16,30 @@ impl DeadBindings for Statement {
             Statement::Substitute(_) => panic!("Dead bindings should be done before linearization"),
             Statement::Literal(mut lit) => {
                 lit.next = lit.next.dead_bindings(free);
-                if free.contains(&lit.var.id) { lit.into() }
-                else { Rc::unwrap_or_clone(lit.next).into() }
+                if free.contains(&lit.var.id) {
+                    lit.into()
+                } else {
+                    Rc::unwrap_or_clone(lit.next)
+                }
             }
             Statement::Let(mut l) => {
                 l.next = l.next.dead_bindings(free);
                 if free.contains(&l.var.id) {
                     free.extend(l.args.iter_ids());
                     l.into()
-                } else { Rc::unwrap_or_clone(l.next).into() }
+                } else {
+                    Rc::unwrap_or_clone(l.next)
+                }
             }
             Statement::Op(mut op) => {
                 op.next = op.next.dead_bindings(free);
                 if free.contains(&op.var.id) {
                     free.extend([op.fst.id, op.snd.id]);
                     op.into()
-                } else { Rc::unwrap_or_clone(op.next).into() }
-            },
+                } else {
+                    Rc::unwrap_or_clone(op.next)
+                }
+            }
             Statement::Create(mut create) => {
                 create.next = create.next.dead_bindings(free);
                 if free.contains(&create.var.id) {
@@ -40,7 +47,9 @@ impl DeadBindings for Statement {
                         replace_with_or_abort(&mut clause.body, |body| body.dead_bindings(free));
                     }
                     create.into()
-                } else { Rc::unwrap_or_clone(create.next).into() }
+                } else {
+                    Rc::unwrap_or_clone(create.next)
+                }
             }
             Statement::Switch(mut switch) => {
                 for clause in switch.clauses.iter_mut() {
@@ -60,7 +69,7 @@ impl DeadBindings for Statement {
                 print.next = print.next.dead_bindings(free);
                 free.insert(print.var.id);
                 print.into()
-            },
+            }
             Statement::Call(call) => {
                 free.extend(call.args.iter_ids());
                 call.into()
@@ -74,7 +83,7 @@ impl DeadBindings for Statement {
                 free.extend(invoke.args.iter_ids());
                 invoke.into()
             }
-            Statement::Unreachable(_) => self
+            Statement::Unreachable(_) => self,
         }
     }
 }

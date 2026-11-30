@@ -2,7 +2,7 @@ use axcut::syntax::Statement;
 
 pub struct DefWithLen {
     pub index: usize,
-    pub len: i32
+    pub len: i32,
 }
 
 pub trait Length {
@@ -18,7 +18,7 @@ impl Length for Statement {
                 1 + clause_len + create.next.len()
             }
             Statement::Switch(switch) => {
-                let clause_len: i32 = switch.clauses.iter().map(|c| c.body.len()).sum(); 
+                let clause_len: i32 = switch.clauses.iter().map(|c| c.body.len()).sum();
                 1 + clause_len
             }
             Statement::IfC(ifc) => 1 + ifc.thenc.len() + ifc.elsec.len(),
@@ -26,7 +26,10 @@ impl Length for Statement {
             Statement::Literal(lit) => 1 + lit.next.len(),
             Statement::Op(op) => 1 + op.next.len(),
             Statement::PrintI64(print) => 1 + print.next.len(),
-            Statement::Call(_) | Statement::Exit(_) | Statement::Invoke(_) | Statement::Unreachable(_) => 1
+            Statement::Call(_)
+            | Statement::Exit(_)
+            | Statement::Invoke(_)
+            | Statement::Unreachable(_) => 1,
         }
     }
 }

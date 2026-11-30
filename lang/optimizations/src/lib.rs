@@ -2,10 +2,12 @@
 
 use axcut::syntax::Prog;
 
-use crate::{eliminate::program::eliminate, inline::program::inline, dead_code::program::dead_code};
+use crate::{
+    dead_code::program::dead_code, eliminate::program::eliminate, inline::program::inline,
+};
 
-mod eliminate;
 mod dead_code;
+mod eliminate;
 mod inline;
 
 pub const DEFAULT_NUM_PASSES: u64 = 10;
@@ -15,7 +17,7 @@ pub enum OptMode {
     InlineOnly,
     EliminateOnly,
     DeadCodeOnly,
-    None
+    None,
 }
 
 pub fn optimize(prog: &mut Prog, mode: &OptMode) {

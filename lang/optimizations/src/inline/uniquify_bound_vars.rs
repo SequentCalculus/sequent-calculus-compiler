@@ -1,4 +1,7 @@
-use std::{collections::{HashMap, HashSet}, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use axcut::syntax::{ID, Identifier, Statement, names::fresh_identifier, statements::Clause};
 
@@ -16,14 +19,11 @@ fn apply_renaming(to_rename: Vec<&mut Identifier>, renaming: &Renaming) {
     }
 }
 
-fn rename_free_vars(
-    free_vars: Option<HashSet<ID>>,
-    renaming: &Renaming,
-) -> Option<HashSet<ID>> {
+fn rename_free_vars(free_vars: Option<HashSet<ID>>, renaming: &Renaming) -> Option<HashSet<ID>> {
     free_vars.map(|set| {
         set.into_iter()
             .map(|id| match renaming.get(&id) {
-                Some(new) => new.id.clone(),
+                Some(new) => new.id,
                 None => id,
             })
             .collect()
@@ -32,7 +32,7 @@ fn rename_free_vars(
 
 fn fresh_binder(binder: &mut Identifier, renaming: &mut Renaming, max_id: &mut usize) {
     let fresh = fresh_identifier(max_id, &binder.name);
-    renaming.insert(binder.id.clone(), fresh.clone());
+    renaming.insert(binder.id, fresh.clone());
     *binder = fresh;
 }
 
@@ -99,7 +99,10 @@ impl UniquifyBoundVars for Statement {
                 p.into()
             }
             Statement::Substitute(mut s) => {
-                apply_renaming(s.rearrange.iter_mut().map(|(_, old)| old).collect(), renaming);
+                apply_renaming(
+                    s.rearrange.iter_mut().map(|(_, old)| old).collect(),
+                    renaming,
+                );
                 for (binding, _) in s.rearrange.iter_mut() {
                     fresh_binder(&mut binding.var, renaming, max_id);
                 }
@@ -131,7 +134,7 @@ impl UniquifyBoundVars for Statement {
                 sw.free_vars_clauses = rename_free_vars(sw.free_vars_clauses, renaming);
                 sw.into()
             }
-            Statement::Unreachable(_) => self
+            Statement::Unreachable(_) => self,
         }
     }
 }

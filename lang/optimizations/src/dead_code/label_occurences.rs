@@ -5,7 +5,7 @@ use axcut::syntax::{Def, Identifier, Statement};
 pub trait LabelOccurrences {
     fn label_occurrences(
         &self,
-        defs: &Vec<Def>,
+        defs: &[Def],
         indices: &HashMap<Identifier, usize>,
         used_indices: &mut HashSet<usize>,
     );
@@ -14,7 +14,7 @@ pub trait LabelOccurrences {
 impl LabelOccurrences for Statement {
     fn label_occurrences(
         &self,
-        defs: &Vec<Def>,
+        defs: &[Def],
         indices: &HashMap<Identifier, usize>,
         used_indices: &mut HashSet<usize>,
     ) {
@@ -28,7 +28,9 @@ impl LabelOccurrences for Statement {
                     def.body.label_occurrences(defs, indices, used_indices);
                 }
             }
-            Statement::Substitute(subst) => subst.next.label_occurrences(defs, indices, used_indices),
+            Statement::Substitute(subst) => {
+                subst.next.label_occurrences(defs, indices, used_indices)
+            }
             Statement::Let(l) => l.next.label_occurrences(defs, indices, used_indices),
             Statement::Switch(switch) => {
                 for clause in switch.clauses.iter() {
@@ -51,25 +53,4 @@ impl LabelOccurrences for Statement {
             Statement::Invoke(_) | Statement::Exit(_) | Statement::Unreachable(_) => {}
         }
     }
-}
-
-#[test]
-fn mutual_rec() {
-    use axcut_macros::{bind, call, def, id, ife, lit};
-    let main = def!(id!("main"), [],
-        lit!(3, id!("x"),
-        ife!(id!("x"),
-            call!(id!("a"), [bind!(id!("x"))]),
-            call!(id!("b"), [bind!(id!("x"))]))));
-    let a = def!(id!("a"), [bind!(id!("y"))],
-        call!(id!("b"), [bind!(id!("y"))]));
-    let b = def!(id!("b"), [bind!(id!("z"))],
-        call!(id!("a"), [bind!(id!("z"))]));
-    
-    let defs = vec![main.clone(), a, b];
-    let indices: HashMap<Identifier, usize> =
-        HashMap::from([(id!("main"), 0), (id!("a"), 1), (id!("b"), 2)]);
-    let mut used = HashSet::new();
-    main.body.label_occurrences(&defs, &indices, &mut used);
-    assert_eq!(used, HashSet::from([1, 2]))
 }

@@ -29,7 +29,7 @@ impl Eliminate for Statement {
             Statement::PrintI64(prnt) => prnt.eliminate(state, lifted).into(),
             Statement::IfC(ifc) => ifc.eliminate(state, lifted).into(),
             Statement::Exit(ex) => ex.eliminate(state, lifted).into(),
-            Statement::Unreachable(_) => self
+            Statement::Unreachable(_) => self,
         }
     }
 }
