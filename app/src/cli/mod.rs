@@ -12,7 +12,9 @@ mod focus;
 mod gen_completions;
 mod linearize;
 mod optimize;
+mod monomorphize;
 mod shrink;
+mod split;
 mod texify;
 #[cfg(debug_assertions)]
 mod uniquify;
@@ -48,8 +50,10 @@ pub fn exec() -> miette::Result<()> {
         Linearize(args) => linearize::exec(args, !cli.no_color),
         Optimize(args) => optimize::exec(args, !cli.no_color),
         Shrink(args) => shrink::exec(args, !cli.no_color),
+        Split(args) => split::exec(args, !cli.no_color),
         Texify(args) => texify::exec(args),
         GenerateCompletion(args) => gen_completions::exec(args),
+        Monomorphize(args) => monomorphize::exec(args, !cli.no_color),
     }
 }
 
@@ -87,8 +91,12 @@ enum Command {
     Shrink(shrink::Args),
     /// Optimize an AxCut program
     Optimize(optimize::Args),
+    /// Type-split the declarations of a file
+    Split(split::Args),
     /// Print program representations as LaTeX code
     Texify(texify::Args),
     /// Generate completion scripts for various shells
     GenerateCompletion(gen_completions::Args),
+    /// Monomorphize a file
+    Monomorphize(monomorphize::Args),
 }
