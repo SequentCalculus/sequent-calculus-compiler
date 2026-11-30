@@ -131,6 +131,7 @@ impl UniquifyBoundVars for Statement {
                 sw.free_vars_clauses = rename_free_vars(sw.free_vars_clauses, renaming);
                 sw.into()
             }
+            Statement::Unreachable(_) => self
         }
     }
 }

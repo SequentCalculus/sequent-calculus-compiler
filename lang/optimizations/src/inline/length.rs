@@ -26,7 +26,7 @@ impl Length for Statement {
             Statement::Literal(lit) => 1 + lit.next.len(),
             Statement::Op(op) => 1 + op.next.len(),
             Statement::PrintI64(print) => 1 + print.next.len(),
-            Statement::Call(_) | Statement::Exit(_) | Statement::Invoke(_) => 1
+            Statement::Call(_) | Statement::Exit(_) | Statement::Invoke(_) | Statement::Unreachable(_) => 1
         }
     }
 }

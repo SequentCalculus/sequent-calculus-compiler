@@ -48,7 +48,7 @@ impl LabelOccurrences for Statement {
                 ifc.thenc.label_occurrences(defs, indices, used_indices);
                 ifc.elsec.label_occurrences(defs, indices, used_indices);
             }
-            Statement::Invoke(_) | Statement::Exit(_) => {}
+            Statement::Invoke(_) | Statement::Exit(_) | Statement::Unreachable(_) => {}
         }
     }
 }

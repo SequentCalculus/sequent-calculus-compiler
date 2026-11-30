@@ -107,7 +107,7 @@ fn inline_bfs(defs: &Vec<Def>, def_map: &HashMap<Identifier, DefWithLen>, max_id
                 let next: &mut Statement = Rc::make_mut(&mut print.next);
                 queue.push_back((next, budget));
             }
-            Statement::Invoke(_) | Statement::Exit(_) => {}
+            Statement::Invoke(_) | Statement::Exit(_) | Statement::Unreachable(_) => {}
         }
     }
 

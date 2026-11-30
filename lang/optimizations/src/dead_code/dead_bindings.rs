@@ -74,6 +74,7 @@ impl DeadBindings for Statement {
                 free.extend(invoke.args.iter_ids());
                 invoke.into()
             }
+            Statement::Unreachable(_) => self
         }
     }
 }
