@@ -512,7 +512,7 @@ impl Driver {
         let mut shrunk = self.shrunk(path)?;
         let start = Instant::now();
         optimize(&mut shrunk, &self.opt_mode);
-        self.record_stage("inline", start.elapsed());
+        self.record_stage("optimize", start.elapsed());
         self.optimized.insert(path.clone(), shrunk.clone());
         Ok(shrunk)
     }
