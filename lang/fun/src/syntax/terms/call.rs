@@ -592,4 +592,51 @@ mod test {
             Err(Error::AmbiguousOverloadResolution { .. })
         ));
     }
+
+    const OVERLOADED_PAIR: &str = "data Pair[A, B] { Tup(a: A, b: B) }\n\
+        def f[A+](x: A): A { x }\n\
+        def f[A+, B+](x: A, y: B): Pair[A, B] { Tup(x, y) }\n";
+
+    #[test]
+    fn inference_generic_overloads_with_inferred_type_args() {
+        let checked = check(&format!(
+            "{OVERLOADED_PAIR}def main(): i64 {{ f(1, f(2)).case {{ Tup(a, b) => a + b }} }}"
+        ))
+        .unwrap();
+        let Term::Case(case) = body_of(&checked, "main") else {
+            panic!("expected a match in the body of main");
+        };
+        let Term::Call(outer) = &*case.scrutinee else {
+            panic!("expected a call as scrutinee");
+        };
+        assert_eq!(outer.name, "f_1");
+        assert_eq!(outer.type_args.args, vec![Ty::mk_i64(), Ty::mk_i64()]);
+        let Term::Call(inner) = &outer.args.entries[1] else {
+            panic!("expected a call as second argument");
+        };
+        assert_eq!(inner.name, "f_0");
+        assert_eq!(inner.type_args.args, vec![Ty::mk_i64()]);
+    }
+
+    const OVERLOADED_BY_TYPE_PARAMS: &str =
+        "def g(x: i64): i64 { x }\ndef g[A+](x: i64): i64 { x }\n";
+
+    #[test]
+    fn inference_overloads_differing_only_in_type_params() {
+        let checked = check(&format!(
+            "{OVERLOADED_BY_TYPE_PARAMS}def main(): i64 {{ g[i64](5) }}"
+        ))
+        .unwrap();
+        let call = main_call(&checked);
+        assert_eq!(call.name, "g_1");
+        assert_eq!(call.type_args.args, vec![Ty::mk_i64()]);
+
+        let result = check(&format!(
+            "{OVERLOADED_BY_TYPE_PARAMS}def main(): i64 {{ g(5) }}"
+        ));
+        assert!(matches!(
+            result,
+            Err(Error::AmbiguousOverloadResolution { .. })
+        ));
+    }
 }

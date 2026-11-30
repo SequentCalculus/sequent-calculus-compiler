@@ -6,7 +6,7 @@ use miette::SourceSpan;
 use printer::Print;
 
 use crate::syntax::{
-    context::{TypeContext, TypingContext},
+    context::{Chirality, TypeContext, TypingContext},
     declarations::{Codata, CtorSig, Data, Declaration, Def, DtorSig, Polarity},
     names::Name,
     program::Program,
@@ -363,10 +363,12 @@ impl BuildSymbolTable for Def {
         // a definition can be overloaded, so all signatures of a name are stored in a vec
         let signatures = symbol_table.defs.entry(self.name.clone()).or_default();
 
-        // the signatures of the overloads of a name must be distinct
-        if signatures.iter().any(|(type_params, context, ret_ty)| {
-            self.type_params.eq(type_params) && self.context.eq(context) && self.ret_ty.eq(ret_ty)
-        }) {
+        // the signatures of the overloads of a name must be distinguishable
+        let key = overload_key(&self.type_params, &self.context, &self.ret_ty);
+        if signatures
+            .iter()
+            .any(|(type_params, context, ret_ty)| overload_key(type_params, context, ret_ty) == key)
+        {
             return Err(Error::DuplicateOverloadSignature {
                 span: Some(self.span),
                 name: self.name.clone(),
@@ -380,6 +382,35 @@ impl BuildSymbolTable for Def {
         ));
         Ok(())
     }
+}
+
+/// This function returns what overload resolution can tell about a signature: the number of type
+/// parameters, the chiralities and types of the parameters, and the return type. Two overloads
+/// with the same key can never be told apart. The key leaves out the names of the parameters and
+/// type parameters, so the type parameters are replaced by placeholders for their positions, and
+/// the polarities of the type parameters, which are only checked after the resolution.
+fn overload_key(
+    type_params: &TypeParams,
+    context: &TypingContext,
+    ret_ty: &Ty,
+) -> (usize, Vec<(Chirality, Ty)>, Ty) {
+    // type variables never occur in signatures, so they are placeholders that cannot clash
+    let positions: HashMap<Name, Ty> = type_params
+        .names()
+        .into_iter()
+        .enumerate()
+        .map(|(position, name)| (name, Ty::mk_ty_var(&position.to_string())))
+        .collect();
+    let params = context
+        .bindings
+        .iter()
+        .map(|binding| (binding.chi.clone(), binding.ty.clone().subst_ty(&positions)))
+        .collect();
+    (
+        type_params.bindings.len(),
+        params,
+        ret_ty.clone().subst_ty(&positions),
+    )
 }
 
 impl BuildSymbolTable for Data {
@@ -468,8 +499,9 @@ impl BuildSymbolTable for DtorSig {
 
 #[cfg(test)]
 mod symbol_table_tests {
-    use super::{BuildSymbolTable, SymbolTable};
+    use super::{BuildSymbolTable, SymbolTable, build_symbol_table};
     use crate::{
+        parser::fun,
         syntax::{
             context::{Chirality::Prd, ContextBinding, TypingContext},
             program::Program,
@@ -481,6 +513,7 @@ mod symbol_table_tests {
             codata_stream, data_list, def_mult, symbol_table_list, symbol_table_list_template,
             symbol_table_lpair, symbol_table_stream_template,
         },
+        typing::Error,
     };
 
     #[test]
@@ -588,5 +621,52 @@ mod symbol_table_tests {
     fn ctor_lookup_fail() {
         let result = SymbolTable::default().lookup_ty_for_ctor(&dummy_span(), &"Nil".to_owned());
         assert!(result.is_err())
+    }
+
+    /// This function builds the symbol table of a program.
+    fn build(program: &str) -> Result<SymbolTable, Error> {
+        build_symbol_table(&fun::ProgParser::new().parse(program).unwrap())
+    }
+
+    /// This function checks whether two definitions of `f` are rejected as duplicate overloads.
+    fn duplicate_overloads(fst: &str, snd: &str) -> bool {
+        match build(&format!("def f{fst} {{ x }}\ndef f{snd} {{ x }}")) {
+            Ok(_) => false,
+            Err(Error::DuplicateOverloadSignature { .. }) => true,
+            Err(error) => panic!("unexpected error {error:?}"),
+        }
+    }
+
+    #[test]
+    fn overloads_differing_in_parameter_names_are_duplicates() {
+        assert!(duplicate_overloads("(x: i64): i64", "(y: i64): i64"));
+    }
+
+    #[test]
+    fn overloads_differing_in_type_parameter_names_are_duplicates() {
+        assert!(duplicate_overloads("[A+](x: A): A", "[B+](x: B): B"));
+        assert!(duplicate_overloads(
+            "[A+, B+](x: A, y: B): A",
+            "[B+, A+](x: B, y: A): B"
+        ));
+    }
+
+    #[test]
+    fn overloads_differing_in_polarities_are_duplicates() {
+        assert!(duplicate_overloads("[A+](x: A): A", "[A-](x: A): A"));
+    }
+
+    #[test]
+    fn overloads_differing_in_types_are_distinct() {
+        assert!(!duplicate_overloads(
+            "[A+, B+](x: A, y: B): A",
+            "[A+, B+](x: A, y: B): B"
+        ));
+        assert!(!duplicate_overloads("[A+](x: A): A", "(x: i64): i64"));
+    }
+
+    #[test]
+    fn overloads_differing_in_number_of_type_parameters_are_distinct() {
+        assert!(!duplicate_overloads("(x: i64): i64", "[A+](x: i64): i64"));
     }
 }
