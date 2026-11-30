@@ -8,6 +8,7 @@ use derivative::Derivative;
 use miette::{Diagnostic, SourceSpan};
 use thiserror::Error;
 
+use crate::syntax::declarations::Polarity;
 use crate::syntax::names::{Covar, Name, Var};
 
 /// This enum defines the errors that can occur during typechecking.
@@ -277,9 +278,24 @@ pub enum Error {
         /// The provided type arguments
         type_args: String,
     },
+    /// A type argument's polarity does not match the declared polarity of the corresponding type
+    /// parameter (`data`/`+` = positive, `codata`/`-` = negative)
+    #[error("Polarity mismatch for type parameter `{param}`.\nExpected: {expected}\nGot: {got}")]
+    #[diagnostic(code("T-024"))]
+    PolarityMismatch {
+        /// The source location
+        #[label]
+        span: Option<SourceSpan>,
+        /// The type parameter whose declared polarity was violated
+        param: Name,
+        /// The declared polarity of the parameter
+        expected: Polarity,
+        /// The actual polarity of the supplied type argument
+        got: Polarity,
+    },
     /// Two types that must be equal cannot be unified
     #[error("Cannot unify the types {lhs} and {rhs}")]
-    #[diagnostic(code("T-024"))]
+    #[diagnostic(code("T-025"))]
     ConflictingTypes {
         /// source location of one of the types
         #[label]
@@ -292,7 +308,7 @@ pub enum Error {
     },
     /// Too few type constraints to infer a type
     #[error("Cannot infer the type of this term: too few constraints. A type annotation may help.")]
-    #[diagnostic(code("T-025"))]
+    #[diagnostic(code("T-026"))]
     CannotInferType {
         /// source location of the term whose type cannot be inferred
         #[label]
@@ -303,20 +319,20 @@ pub enum Error {
     #[error(
         "Type inference failed because the overloading is ambiguous. There are {number_worlds} possible overload resolutions."
     )]
-    #[diagnostic(code("T-026"))]
+    #[diagnostic(code("T-027"))]
     AmbiguousOverloadResolution {
         /// number of possible worlds
         number_worlds: u32,
     },
     /// The overload resolution failed, because no world is possible
     #[error("Type inference failed because there is no valid overload resolution.")]
-    #[diagnostic(code("T-027"))]
+    #[diagnostic(code("T-028"))]
     NoOverloadResolution {},
     /// An overloaded function was defined twice with the same signature
     #[error(
         "The function {name} was defined multiple times with the same signature. Overloaded functions need distinct signatures."
     )]
-    #[diagnostic(code("T-028"))]
+    #[diagnostic(code("T-029"))]
     DuplicateOverloadSignature {
         /// source location of the second definition
         #[label]
@@ -329,7 +345,7 @@ pub enum Error {
     #[error(
         "Cannot infer the type: it would be infinite, since it must equal {ty}, which contains it."
     )]
-    #[diagnostic(code("T-029"))]
+    #[diagnostic(code("T-030"))]
     InfiniteType {
         /// source location of the type
         #[label]

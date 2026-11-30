@@ -1,7 +1,5 @@
 //! This module defines typechecking in Fun. Signatures of top-level functions are annotated, all
-//! other types are inferred, including the overload of each call (see [`inference`]). Moreover,
-//! we monomorphize all user-declared types by instantiating their type parameters whenever we
-//! encounter an instance we have not seen yet.
+//! other types are inferred, including the overload of each call (see [`inference`]).
 
 pub mod errors;
 pub mod inference;

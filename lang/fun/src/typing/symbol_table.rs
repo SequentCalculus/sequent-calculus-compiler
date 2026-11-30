@@ -10,6 +10,7 @@ use crate::syntax::{
     declarations::{Codata, CtorSig, Data, Declaration, Def, DtorSig, Polarity},
     names::Name,
     program::Program,
+    type_params::TypeParams,
     types::{Ty, TypeArgs},
 };
 
@@ -28,30 +29,38 @@ use crate::parser::util::ToMiette;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SymbolTable {
     /// Maps names of top-level [definitions][Def] to the signatures of all definitions with this
-    /// name, i.e., their parameter lists and return types. A name with more than one signature is
-    /// overloaded, and the index of a signature is the index of the overload (see
+    /// name, i.e., their type parameters, parameter lists and return types. A name with more than
+    /// one signature is overloaded, and the index of a signature is the index of the overload (see
     /// [`overload_name`]).
-    pub defs: HashMap<Name, Vec<(TypingContext, Ty)>>,
-    /// Maps names of monomorphic [constructors][CtorSig] to their signatures, i.e., their argument
-    /// list.
-    pub ctors: HashMap<Name, TypingContext>,
-    /// Maps names of monomorphic [destructors][DtorSig] to their signatures, i.e., their argument
-    /// list and return type.
-    pub dtors: HashMap<Name, (TypingContext, Ty)>,
+    pub defs: HashMap<Name, Vec<(TypeParams, TypingContext, Ty)>>,
+    /// Maps names of monomorphic [constructors][CtorSig] (with the type arguments of the
+    /// surrounding data type instance already substituted) to their own (still open) type
+    /// parameters and their argument list.
+    pub ctors: HashMap<Name, (TypeParams, TypingContext)>,
+    /// Maps names of monomorphic [destructors][DtorSig] (with the type arguments of the
+    /// surrounding codata type instance already substituted) to their own (still open) type
+    /// parameters, their argument list, and their return type.
+    pub dtors: HashMap<Name, (TypeParams, TypingContext, Ty)>,
     /// Maps names of instances of user-declared [data](Data) and [codata](Codata) types to their
     /// [polarity](Polarity) determinig whether they are data or codata, to their type arguments
     /// instantiating the type parameters of the corresponding template, and to their name of xtors.
     pub types: HashMap<Name, (Polarity, TypeArgs, Vec<Name>)>,
-    /// Maps names of [constructors][CtorSig] of a template to their signatures, i.e., their
-    /// argument list.
-    pub ctor_templates: HashMap<Name, TypingContext>,
-    /// Maps names of [destructors][DtorSig] of a template to their signatures, i.e., their argument
-    /// list and return type.
-    pub dtor_templates: HashMap<Name, (TypingContext, Ty)>,
+    /// Maps names of [constructors][CtorSig] of a template to their own (existential) type
+    /// parameters and their signatures, i.e., their argument list.
+    pub ctor_templates: HashMap<Name, (TypeParams, TypingContext)>,
+    /// Maps names of [destructors][DtorSig] of a template to their own (existential) type
+    /// parameters and their signatures, i.e., their argument list and return type.
+    pub dtor_templates: HashMap<Name, (TypeParams, TypingContext, Ty)>,
     /// Maps names of user-declared type templates for [data](Data) and [codata](Codata) types to
     /// their [polarity](Polarity) determining whether they are data or codata, to their type
     /// parameters, and to their name of xtors.
-    pub type_templates: HashMap<Name, (Polarity, TypeContext, Vec<Name>)>,
+    pub type_templates: HashMap<Name, (Polarity, TypeParams, Vec<Name>)>,
+    /// Maps type variables that are currently in scope as abstract type variables to their
+    /// declared [polarity](Polarity), e.g. bound by an existential constructor pattern in a
+    /// `case` clause (`Cons[B](x, xs)`) or a universal destructor parameter in a `new` clause
+    /// (`head[B]`). Such names are treated as valid, opaque monomorphic types without requiring
+    /// an instance or template to exist for them.
+    pub abstract_type_vars: HashMap<Name, Polarity>,
 }
 
 impl SymbolTable {
@@ -160,30 +169,13 @@ impl SymbolTable {
         })
     }
 
-    /// This function checks the well-formedness of all lists of type parameters in all type
-    /// templates in the symbol table.
-    pub fn check_type_params(&self) -> Result<(), Error> {
-        for (name, (_, type_params, _)) in &self.type_templates {
-            type_params.no_dups(name)?;
-            for param in &type_params.bindings {
-                if self.type_templates.contains_key(param) {
-                    return Err(Error::DefinedMultipleTimes {
-                        span: type_params.span.to_miette(),
-                        name: param.clone(),
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// This function looks up the data type template a constructor belongs to. It returns the name
     /// of the template, its type parameters and the names of all its constructors.
     pub fn data_type_of_ctor(
         &self,
         ctor: &Name,
         span: SourceSpan,
-    ) -> Result<(Name, TypeContext, Vec<Name>), Error> {
+    ) -> Result<(Name, TypeParams, Vec<Name>), Error> {
         self.type_template_of_xtor(ctor, Polarity::Data, span)
     }
 
@@ -193,7 +185,7 @@ impl SymbolTable {
         &self,
         dtor: &Name,
         span: SourceSpan,
-    ) -> Result<(Name, TypeContext, Vec<Name>), Error> {
+    ) -> Result<(Name, TypeParams, Vec<Name>), Error> {
         self.type_template_of_xtor(dtor, Polarity::Codata, span)
     }
 
@@ -205,7 +197,7 @@ impl SymbolTable {
         xtor: &Name,
         polarity: Polarity,
         span: SourceSpan,
-    ) -> Result<(Name, TypeContext, Vec<Name>), Error> {
+    ) -> Result<(Name, TypeParams, Vec<Name>), Error> {
         self.type_templates
             .iter()
             .find(|(_, (pol, _, xtors))| *pol == polarity && xtors.contains(xtor))
@@ -218,6 +210,40 @@ impl SymbolTable {
             })
     }
 
+    /// This function checks the well-formedness of all lists of type parameters in all type
+    /// templates in the symbol table.
+    pub fn check_type_params(&self) -> Result<(), Error> {
+        for (name, (_, type_params, _)) in &self.type_templates {
+            type_params.no_dups(name)?;
+            for param in &type_params.bindings {
+                if self.type_templates.contains_key(&param.name) {
+                    return Err(Error::DefinedMultipleTimes {
+                        span: type_params.span.to_miette(),
+                        name: param.name.clone(),
+                    });
+                }
+            }
+        }
+
+        for (name, (type_params, _, _)) in self
+            .defs
+            .iter()
+            .flat_map(|(name, signatures)| signatures.iter().map(move |sig| (name, sig)))
+        {
+            type_params.no_dups(name)?;
+            for param in &type_params.bindings {
+                if self.type_templates.contains_key(&param.name) {
+                    return Err(Error::DefinedMultipleTimes {
+                        span: type_params.span.to_miette(),
+                        name: param.name.clone(),
+                    });
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     /// This function combines two symbol tables into one.
     pub fn combine(&mut self, other: SymbolTable) {
         self.defs.extend(other.defs);
@@ -227,6 +253,69 @@ impl SymbolTable {
         self.ctor_templates.extend(other.ctor_templates);
         self.dtor_templates.extend(other.dtor_templates);
         self.type_templates.extend(other.type_templates);
+    }
+
+    /// This function brings the given names into scope as abstract type variables, e.g.
+    /// the type parameters bound by a `case`/`new` clause. It returns the corresponding list of
+    /// opaque types (one `Ty::Decl` per name, in order), so callers can use them directly for
+    /// substitution.
+    ///
+    /// Fails if any of the given names already denotes a declared data/codata type template, or
+    /// is already in scope as a rigid variable (e.g. due to a nested clause shadowing an outer
+    /// one), since that would silently shadow an existing type and lead to confusing errors
+    /// elsewhere.
+    ///
+    /// Each user-chosen name in `names` is paired positionally with the corresponding
+    /// `TypeParam` in `own_type_params` (the ctor's/dtor's own declared existential/universal
+    /// parameter list), so that the name is brought into scope with the *declared* polarity
+    /// rather than a guessed default. Callers must ensure both lists have equal length (an arity
+    /// mismatch is a separate, earlier error).
+    /// - `span` is the source location of the clause introducing the names.
+    /// - `names` are the type parameter names to bring into scope.
+    /// - `own_type_params` is the ctor's/dtor's own declared type parameter list, in the same
+    ///   order as `names`.
+    pub fn push_abstract_vars(
+        &mut self,
+        span: &SourceSpan,
+        names: &TypeContext,
+        own_type_params: &TypeParams,
+    ) -> Result<Vec<Ty>, Error> {
+        let mut result = vec![];
+        for (name, own_param) in names.bindings.iter().zip(&own_type_params.bindings) {
+            if self.type_templates.contains_key(name) {
+                return Err(Error::DefinedMultipleTimes {
+                    span: Some(*span),
+                    name: name.clone(),
+                });
+            }
+            if self.abstract_type_vars.contains_key(name) {
+                return Err(Error::DefinedMultipleTimes {
+                    span: Some(*span),
+                    name: name.clone(),
+                });
+            }
+            self.abstract_type_vars.insert(
+                name.clone(),
+                own_param.polarity.expect(
+                    "the parser enforces a polarity on constructor/destructor type parameters",
+                ),
+            );
+            result.push(Ty::Decl {
+                span: None,
+                name: name.clone(),
+                type_args: TypeArgs::default(),
+            });
+        }
+        Ok(result)
+    }
+
+    /// This function removes the given names from the set of abstract type variables again, e.g.
+    /// after typechecking the clause body that bound them, so that they cannot leak into later,
+    /// unrelated clauses.
+    pub fn pop_abstract_vars(&mut self, names: &TypeContext) {
+        for name in &names.bindings {
+            self.abstract_type_vars.remove(name);
+        }
     }
 }
 
@@ -275,17 +364,20 @@ impl BuildSymbolTable for Def {
         let signatures = symbol_table.defs.entry(self.name.clone()).or_default();
 
         // the signatures of the overloads of a name must be distinct
-        if signatures
-            .iter()
-            .any(|(context, ret_ty)| self.context.eq(context) && self.ret_ty.eq(ret_ty))
-        {
+        if signatures.iter().any(|(type_params, context, ret_ty)| {
+            self.type_params.eq(type_params) && self.context.eq(context) && self.ret_ty.eq(ret_ty)
+        }) {
             return Err(Error::DuplicateOverloadSignature {
                 span: Some(self.span),
                 name: self.name.clone(),
             });
         }
 
-        signatures.push((self.context.clone(), self.ret_ty.clone()));
+        signatures.push((
+            self.type_params.clone(),
+            self.context.clone(),
+            self.ret_ty.clone(),
+        ));
         Ok(())
     }
 }
@@ -308,40 +400,24 @@ impl BuildSymbolTable for Data {
         );
 
         for ctor in &self.ctors {
-            ctor.build(symbol_table, &self.type_params)?;
+            ctor.build(symbol_table)?;
         }
         Ok(())
     }
 }
 
-impl CtorSig {
-    /// This function adds the constructor to the symbol table, with the type parameters of its
-    /// data type as type variables.
-    fn build(
-        &self,
-        symbol_table: &mut SymbolTable,
-        type_params: &TypeContext,
-    ) -> Result<(), Error> {
+impl BuildSymbolTable for CtorSig {
+    fn build(&self, symbol_table: &mut SymbolTable) -> Result<(), Error> {
         if symbol_table.ctor_templates.contains_key(&self.name) {
             return Err(Error::DefinedMultipleTimes {
                 span: self.span.to_miette(),
                 name: self.name.clone(),
             });
         }
-        // type variables like type parameters need to be identified here
-        // each argument type is checked, whether it is a type variable or not
-        // note that a type declaration could have a wrong name at this point, but that is not checked
-
-        let mut new_args = self.args.clone();
-
-        for argument in &mut new_args.bindings {
-            // check every argument, and replace decl by type var if necessary
-            argument.ty.template_params_to_type_vars(type_params);
-        }
-
-        symbol_table
-            .ctor_templates
-            .insert(self.name.clone(), new_args);
+        symbol_table.ctor_templates.insert(
+            self.name.clone(),
+            (self.type_params.clone(), self.args.clone()),
+        );
         Ok(())
     }
 }
@@ -364,45 +440,28 @@ impl BuildSymbolTable for Codata {
         );
 
         for dtor in &self.dtors {
-            dtor.build(symbol_table, &self.type_params)?;
+            dtor.build(symbol_table)?;
         }
         Ok(())
     }
 }
 
-impl DtorSig {
-    /// This function adds the destructor to the symbol table, with the type parameters of its
-    /// codata type as type variables.
-    fn build(
-        &self,
-        symbol_table: &mut SymbolTable,
-        type_params: &TypeContext,
-    ) -> Result<(), Error> {
+impl BuildSymbolTable for DtorSig {
+    fn build(&self, symbol_table: &mut SymbolTable) -> Result<(), Error> {
         if symbol_table.dtor_templates.contains_key(&self.name) {
             return Err(Error::DefinedMultipleTimes {
                 span: self.span.to_miette(),
                 name: self.name.clone(),
             });
         }
-
-        // type variables like type parameters need to be identified here
-        // each argument type is checked, whether it is a type variable or not
-        // note that a type declaration could have a wrong name at this point, but that is not checked
-
-        let mut new_args = self.args.clone();
-
-        for argument in &mut new_args.bindings {
-            // check every argument, and replace decl by type var if necessary
-            argument.ty.template_params_to_type_vars(type_params);
-        }
-
-        let mut new_cont_ty = self.cont_ty.clone();
-
-        new_cont_ty.template_params_to_type_vars(type_params);
-
-        symbol_table
-            .dtor_templates
-            .insert(self.name.clone(), (new_args, new_cont_ty));
+        symbol_table.dtor_templates.insert(
+            self.name.clone(),
+            (
+                self.type_params.clone(),
+                self.args.clone(),
+                self.cont_ty.clone(),
+            ),
+        );
         Ok(())
     }
 }
@@ -414,6 +473,7 @@ mod symbol_table_tests {
         syntax::{
             context::{Chirality::Prd, ContextBinding, TypingContext},
             program::Program,
+            type_params::TypeParams,
             types::{Ty, TypeArgs},
             util::dummy_span,
         },
@@ -440,6 +500,7 @@ mod symbol_table_tests {
         expected.defs.insert(
             "mult".to_owned(),
             vec![(
+                TypeParams::default(),
                 TypingContext {
                     span: None,
                     bindings: vec![ContextBinding {
@@ -478,6 +539,7 @@ mod symbol_table_tests {
         expected.defs.insert(
             "mult".to_owned(),
             vec![(
+                TypeParams::default(),
                 TypingContext {
                     span: None,
                     bindings: vec![ContextBinding {

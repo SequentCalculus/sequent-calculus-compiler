@@ -11,6 +11,7 @@ use crate::typing::inference::TypeVarMapping;
 use crate::typing::*;
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt;
 
 /// This enum encodes the monomorphic types of AxCut. They are either integers, or instances of
@@ -61,6 +62,10 @@ impl Ty {
             Ty::Decl {
                 name, type_args, ..
             } => {
+                if type_args.args.is_empty() && symbol_table.abstract_type_vars.contains_key(name) {
+                    return Ok(());
+                }
+
                 let instance_name = name.clone() + &type_args.print_to_string(None);
                 match symbol_table.types.get(&instance_name) {
                     Some(_) => Ok(()),
@@ -73,7 +78,7 @@ impl Ty {
                             *span,
                             instance_name,
                             type_args,
-                            pol.clone(),
+                            *pol,
                             type_params.clone(),
                             xtors.clone(),
                             symbol_table,
@@ -118,6 +123,41 @@ impl Ty {
         }
     }
 
+    /// This function determines the [`Polarity`] of a type, i.e. whether it behaves as a
+    /// data/positive (CBV) or codata/negative (CBN) type. `I64` is always positive.
+    /// For a type parameter this is its declared polarity (looked up in
+    /// `symbol_table.abstract_type_vars`), for a user-declared type template or instance it is
+    /// the polarity declared on the corresponding `data`/`codata` template.
+    pub fn polarity(&self, symbol_table: &SymbolTable) -> Result<Polarity, Error> {
+        match self {
+            Ty::I64 { .. } => Ok(Polarity::Data),
+            Ty::Decl {
+                span,
+                name,
+                type_args,
+            } => {
+                if type_args.args.is_empty()
+                    && let Some(polarity) = symbol_table.abstract_type_vars.get(name)
+                {
+                    return Ok(*polarity);
+                }
+
+                symbol_table
+                    .type_templates
+                    .get(name)
+                    .map(|(pol, _, _)| *pol)
+                    .ok_or_else(|| Error::Undefined {
+                        span: span.to_miette(),
+                        name: name.clone(),
+                    })
+            }
+            // polarities are only checked after inserting the inferred types
+            Ty::TypeVar { name, .. } => {
+                panic!("The type variable {name} was encountered while determining a polarity.");
+            }
+        }
+    }
+
     /// This function creates an i64 type with no defined source location.
     pub fn mk_i64() -> Self {
         Ty::I64 { span: None }
@@ -135,10 +175,10 @@ impl Ty {
     }
 
     /// This function creates the instance of a type template for an instantiation of its type
-    /// parameters (see [`TypeContext::instantiate`]).
+    /// parameters (see [`TypeParams::instantiate`]).
     pub fn mk_instance(
         name: &str,
-        type_params: &TypeContext,
+        type_params: &TypeParams,
         instantiation: &TypeVarMapping,
         span: Option<SourceSpan>,
     ) -> Self {
@@ -150,7 +190,7 @@ impl Ty {
                 args: type_params
                     .bindings
                     .iter()
-                    .map(|param| instantiation[param].clone())
+                    .map(|param| instantiation[&param.name].clone())
                     .collect(),
             },
         }
@@ -165,7 +205,7 @@ impl Ty {
         type_vars: &TypeVarMapping,
         symbol_table: &mut SymbolTable,
     ) -> Result<(), Error> {
-        self.mut_subst_ty(type_vars);
+        self.subst_type_vars(type_vars);
         if !self.type_var_names().is_empty() {
             return Err(Error::CannotInferType { span: *span });
         }
@@ -198,45 +238,61 @@ impl Ty {
         }
     }
 
-    /// This function substitutes type parameters with monomorphic types inside a given type.
-    /// If a type variable could not be found it is not changed
+    /// This function collects the names of all user-declared types referenced by this type
+    /// (including nested type arguments, e.g. `Foo` in `List[Foo]`), skipping names bound as
+    /// type parameters in `bound`.
+    pub fn collect_referenced_types(&self, bound: &HashSet<Name>, out: &mut HashSet<Name>) {
+        if let Ty::Decl {
+            name, type_args, ..
+        } = self
+        {
+            if !bound.contains(name) {
+                out.insert(name.clone());
+            }
+            for arg in &type_args.args {
+                arg.collect_referenced_types(bound, out);
+            }
+        }
+    }
+
+    /// This function substitutes type parameters with types inside a given type. Type variables
+    /// are not changed.
     /// - `mappings` contains the substitutions to perform.
     pub fn subst_ty(self, mappings: &HashMap<Name, Ty>) -> Ty {
         match self {
             Ty::I64 { .. } => self,
-            // a type declaration could have a type variable in the type args
             Ty::Decl {
                 span,
                 name,
                 type_args,
-            } => Ty::Decl {
-                span,
-                name,
-                type_args: TypeArgs {
-                    span: type_args.span,
-                    args: type_args
-                        .args
-                        .into_iter()
-                        .map(|ty| ty.subst_ty(mappings))
-                        .collect(),
+            } => match mappings.get(&name) {
+                Some(ty) => ty.clone(),
+                None => Ty::Decl {
+                    span,
+                    name,
+                    type_args: TypeArgs {
+                        span: type_args.span,
+                        args: type_args
+                            .args
+                            .into_iter()
+                            .map(|ty| ty.subst_ty(mappings))
+                            .collect(),
+                    },
                 },
             },
-            Ty::TypeVar { span, name } => match mappings.get(&name) {
-                Some(ty) => ty.clone(),
-                None => Ty::TypeVar { span, name },
-            },
+            Ty::TypeVar { .. } => self,
         }
     }
 
-    /// This function substitutes type parameters with types from the mapping in-place
+    /// This function substitutes type variables with types from the mapping in-place.
     /// If no type is found for a type variable it is not changed
     /// - `mappings` contains the substitions to perform
-    pub fn mut_subst_ty(&mut self, mappings: &HashMap<Name, Ty>) {
+    pub fn subst_type_vars(&mut self, mappings: &HashMap<Name, Ty>) {
         match self {
             Ty::I64 { .. } => {}
             Ty::Decl { type_args, .. } => {
                 for ty in &mut type_args.args {
-                    ty.mut_subst_ty(mappings);
+                    ty.subst_type_vars(mappings);
                 }
             }
             Ty::TypeVar { name, .. } => {
@@ -256,31 +312,6 @@ impl Ty {
                 list
             }),
             Ty::TypeVar { name, .. } => vec![name.to_string()],
-        }
-    }
-
-    /// converting a type declaration to a type variable if it is part of a TypeContext
-    pub fn template_params_to_type_vars(&mut self, type_params: &TypeContext) {
-        match self {
-            Ty::I64 { .. } => {}
-            Ty::Decl {
-                span,
-                name,
-                type_args,
-            } => {
-                if type_params.contains_binding(name) {
-                    // this declaration is actually a type variable
-                    *self = Ty::TypeVar {
-                        name: name.to_string(),
-                        span: *span,
-                    }
-                } else {
-                    for type_arg in &mut type_args.args {
-                        type_arg.template_params_to_type_vars(type_params);
-                    }
-                }
-            }
-            Ty::TypeVar { .. } => {}
         }
     }
 
@@ -323,15 +354,14 @@ fn create_instance(
     instance_name: String,
     type_args: &TypeArgs,
     pol: Polarity,
-    type_params: TypeContext,
+    type_params: TypeParams,
     xtors: Vec<Name>,
     symbol_table: &mut SymbolTable,
 ) -> Result<(), Error> {
     type_args.is_instance(&type_params, symbol_table)?;
     let mappings: HashMap<Name, Ty> = type_params
-        .bindings
-        .iter()
-        .cloned()
+        .names()
+        .into_iter()
         .zip(type_args.args.clone())
         .collect();
 
@@ -350,20 +380,26 @@ fn create_instance(
     match pol {
         Polarity::Data => {
             for (base_name, full_name) in &xtor_names {
-                let Some(args_template) = symbol_table.ctor_templates.get(base_name) else {
+                let Some((ctor_type_args, args_template)) =
+                    symbol_table.ctor_templates.get(base_name)
+                else {
                     return Err(Error::Undefined {
                         span,
                         name: base_name.clone(),
                     });
                 };
-                symbol_table
-                    .ctors
-                    .insert(full_name.clone(), args_template.clone().subst_ty(&mappings));
+                symbol_table.ctors.insert(
+                    full_name.clone(),
+                    (
+                        ctor_type_args.clone(),
+                        args_template.clone().subst_ty(&mappings),
+                    ),
+                );
             }
         }
         Polarity::Codata => {
             for (base_name, full_name) in &xtor_names {
-                let Some((args_template, cont_ty_template)) =
+                let Some((dtor_type_args, args_template, cont_ty_template)) =
                     symbol_table.dtor_templates.get(base_name)
                 else {
                     return Err(Error::Undefined {
@@ -374,6 +410,7 @@ fn create_instance(
                 symbol_table.dtors.insert(
                     full_name.clone(),
                     (
+                        dtor_type_args.clone(),
                         args_template.clone().subst_ty(&mappings),
                         cont_ty_template.clone().subst_ty(&mappings),
                     ),
@@ -428,12 +465,13 @@ pub struct TypeArgs {
 
 impl TypeArgs {
     /// This function checks whether the type arguments form a valid instance for a list of type
-    /// parameters.
+    /// parameters, i.e. that the arity matches and that each argument's [`Polarity`] matches the
+    /// declared polarity of the corresponding type parameter.
     /// - `template` is the list of type parameters.
     /// - `symbol_table` is the symbol table during typechecking.
     pub fn is_instance(
         &self,
-        template: &TypeContext,
+        template: &TypeParams,
         symbol_table: &mut SymbolTable,
     ) -> Result<(), Error> {
         if self.args.len() != template.bindings.len() {
@@ -443,8 +481,20 @@ impl TypeArgs {
                 got: self.args.len(),
             });
         }
-        for typ in &self.args {
+        for (typ, param) in self.args.iter().zip(&template.bindings) {
             typ.check(&self.span, symbol_table)?;
+            // A parameter without a declared polarity accepts arguments of either polarity
+            if let Some(expected) = param.polarity {
+                let got = typ.polarity(symbol_table)?;
+                if got != expected {
+                    return Err(Error::PolarityMismatch {
+                        span: self.span.to_miette(),
+                        param: param.name.clone(),
+                        expected,
+                        got,
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -505,31 +555,31 @@ mod type_tests {
     }
 
     #[test]
-    fn mut_subst_i64() {
+    fn subst_type_vars_i64() {
         let mut test_ty = Ty::mk_i64();
 
-        test_ty.mut_subst_ty(&test_mapping());
+        test_ty.subst_type_vars(&test_mapping());
 
         assert_eq!(test_ty, Ty::mk_i64())
     }
 
     #[test]
-    fn mut_subst_simple_var() {
+    fn subst_type_vars_simple_var() {
         let mut test_ty = Ty::mk_ty_var("y");
 
-        test_ty.mut_subst_ty(&test_mapping());
+        test_ty.subst_type_vars(&test_mapping());
 
         assert_eq!(test_ty, Ty::mk_i64())
     }
 
     #[test]
-    fn mut_subst_complex_type() {
+    fn subst_type_vars_complex_type() {
         let mut test_ty = Ty::mk_decl(
             "LPair",
             TypeArgs::mk(vec![Ty::mk_ty_var("y"), Ty::mk_ty_var("other var")]),
         );
 
-        test_ty.mut_subst_ty(&test_mapping());
+        test_ty.subst_type_vars(&test_mapping());
 
         assert_eq!(
             test_ty,
@@ -567,5 +617,80 @@ mod type_tests {
         let expected = vec!["x".to_string(), "y".to_string()];
 
         assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn i64_polarity_is_data() {
+        let symbol_table = crate::typing::symbol_table::SymbolTable::default();
+        assert_eq!(
+            Ty::mk_i64().polarity(&symbol_table).unwrap(),
+            crate::syntax::declarations::Polarity::Data
+        );
+    }
+
+    #[test]
+    fn declared_template_polarity_is_looked_up() {
+        use crate::test_common::{symbol_table_list, symbol_table_stream_template};
+
+        let data_symbol_table = symbol_table_list();
+        assert_eq!(
+            Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()]))
+                .polarity(&data_symbol_table)
+                .unwrap(),
+            crate::syntax::declarations::Polarity::Data
+        );
+
+        let codata_symbol_table = symbol_table_stream_template();
+        assert_eq!(
+            Ty::mk_decl("Stream", TypeArgs::mk(vec![Ty::mk_i64()]))
+                .polarity(&codata_symbol_table)
+                .unwrap(),
+            crate::syntax::declarations::Polarity::Codata
+        );
+    }
+
+    #[test]
+    fn is_instance_accepts_matching_polarity() {
+        use crate::syntax::declarations::Polarity;
+        use crate::syntax::type_params::TypeParams;
+
+        let mut symbol_table = crate::typing::symbol_table::SymbolTable::default();
+        let template = TypeParams::mk(&[("A", Polarity::Data)]);
+        let args = TypeArgs::mk(vec![Ty::mk_i64()]);
+        assert!(args.is_instance(&template, &mut symbol_table).is_ok());
+    }
+
+    #[test]
+    fn is_instance_rejects_mismatched_polarity() {
+        use crate::syntax::declarations::Polarity;
+        use crate::syntax::type_params::TypeParams;
+
+        let mut symbol_table = crate::typing::symbol_table::SymbolTable::default();
+        let template = TypeParams::mk(&[("A", Polarity::Codata)]);
+        let args = TypeArgs::mk(vec![Ty::mk_i64()]);
+        let result = args.is_instance(&template, &mut symbol_table);
+        assert!(matches!(
+            result,
+            Err(crate::typing::errors::Error::PolarityMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn is_instance_rejects_data_argument_for_codata_param() {
+        use crate::syntax::declarations::Polarity;
+        use crate::syntax::type_params::TypeParams;
+        use crate::test_common::symbol_table_stream;
+
+        let mut symbol_table = symbol_table_stream();
+        let template = TypeParams::mk(&[("A", Polarity::Data)]);
+        let args = TypeArgs::mk(vec![Ty::mk_decl(
+            "Stream",
+            TypeArgs::mk(vec![Ty::mk_i64()]),
+        )]);
+        let result = args.is_instance(&template, &mut symbol_table);
+        assert!(matches!(
+            result,
+            Err(crate::typing::errors::Error::PolarityMismatch { .. })
+        ));
     }
 }

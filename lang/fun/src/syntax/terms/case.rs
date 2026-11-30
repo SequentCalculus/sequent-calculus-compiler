@@ -112,7 +112,7 @@ impl TypeInference for Case {
             }
 
             let ctor_params = match state.symbol_table.ctor_templates.get(&clause.xtor) {
-                Some(params) => params.clone().subst_ty(&instantiation),
+                Some((_, params)) => params.clone().subst_ty(&instantiation),
                 None => {
                     return Err(Error::Undefined {
                         span: Some(self.span),
@@ -196,6 +196,7 @@ mod test {
                     span: dummy_span(),
                     pol: Polarity::Data,
                     xtor: "Nil".to_owned(),
+                    type_params: TypeContext::default(),
                     context_names: NameContext::default(),
                     context: TypingContext::default(),
                     body: Lit::mk(1).into(),
@@ -204,6 +205,7 @@ mod test {
                     span: dummy_span(),
                     pol: Polarity::Data,
                     xtor: "Cons".to_owned(),
+                    type_params: TypeContext::default(),
                     context_names: ctx_case_names.clone(),
                     context: TypingContext::default(),
                     body: XVar::mk("x").into(),
@@ -261,6 +263,7 @@ mod test {
                     span: dummy_span(),
                     pol: Polarity::Data,
                     xtor: "Nil".to_owned(),
+                    type_params: TypeContext::default(),
                     context_names: NameContext::default(),
                     context: TypingContext::default(),
                     body: Lit::mk(1).into(),
@@ -269,6 +272,7 @@ mod test {
                     span: dummy_span(),
                     pol: Polarity::Data,
                     xtor: "Cons".to_owned(),
+                    type_params: TypeContext::default(),
                     context_names: ctx_case_names.clone(),
                     context: TypingContext::default(),
                     body: XVar::mk("x").into(),
@@ -324,6 +328,7 @@ mod test {
                 span: dummy_span(),
                 pol: Polarity::Data,
                 xtor: "Cons".to_owned(),
+                type_params: TypeContext::default(),
                 context_names: ctx_case_names.clone(),
                 context: TypingContext::default(),
                 body: XVar::mk("x").into(),
@@ -368,6 +373,7 @@ mod test {
                 span: dummy_span(),
                 pol: Polarity::Data,
                 xtor: "Tup".to_owned(),
+                type_params: TypeContext::default(),
                 context_names: ctx_names,
                 context: TypingContext::default(),
                 body: XVar::mk("x").into(),
@@ -403,6 +409,7 @@ mod test {
                 span: dummy_span(),
                 pol: Polarity::Data,
                 xtor: "Tup".to_owned(),
+                type_params: TypeContext::default(),
                 context_names: ctx_names,
                 context: TypingContext::default(),
                 body: Term::Lit(Lit::mk(2)),

@@ -17,8 +17,8 @@ use std::{collections::HashSet, rc::Rc};
 
 /// This struct defines an invocation of a destructor of codata type. It consists of the scrutinee
 /// on which to invoke the destructor, the name of the destructor, a list of type arguments
-/// instantiating the type parameters of the codata type, the arguments of the destructor, and
-/// after typechecking also of the inferred type.
+/// instantiating the type parameters of the codata type followed by the destructor's own type
+/// parameters, the arguments of the destructor, and after typechecking also of the inferred type.
 ///
 /// Example:
 /// `stream.Head[i64]` invokes the destructor `Head` on a `stream` with type argument `i64`.
@@ -32,7 +32,8 @@ pub struct Destructor {
     pub scrutinee: Rc<Term>,
     /// The destructor name
     pub id: Name,
-    /// The type arguments instantiating the type parameters of the type
+    /// The type arguments instantiating the type parameters of the codata type, followed by
+    /// those instantiating the destructor's own type parameters
     pub type_args: TypeArgs,
     /// The arguments of the destructor
     pub args: Arguments,
@@ -104,7 +105,7 @@ impl TypeInference for Destructor {
 
         // collecting the expected signature of the dtor
         let (arg_types, out_type) = match state.symbol_table.dtor_templates.get(&self.id) {
-            Some((in_tys, out_ty)) => (
+            Some((_, in_tys, out_ty)) => (
                 in_tys.clone().subst_ty(&instantiation),
                 out_ty.clone().subst_ty(&instantiation),
             ),
@@ -117,6 +118,12 @@ impl TypeInference for Destructor {
         };
 
         let scrutinee_type = Ty::mk_instance(&codata_name, &type_params, &instantiation, None);
+
+        // the type arguments of the codata type are needed after inference, so omitted ones are
+        // replaced by their type variables
+        if let Ty::Decl { type_args, .. } = &scrutinee_type {
+            self.type_args.args.clone_from(&type_args.args);
+        }
 
         self.scrutinee
             .collect_constraints(state, context, scrutinee_type)?;

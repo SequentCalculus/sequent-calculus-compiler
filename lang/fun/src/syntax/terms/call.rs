@@ -14,10 +14,13 @@ use crate::typing::*;
 use std::collections::HashSet;
 
 /// This struct defines the call of a top-level function in Fun. It consists of the name of the
-/// top-level function to call, the arguments, and after typechecking also the inferred type.
+/// top-level function to call, the type arguments, the arguments, and after typechecking also the inferred type.
 ///
-/// Example:
+/// Examples:
+///
 /// `fac(10)`, calls the top-level function `fac` with argument `10`.
+///
+/// `id[i64](x)` calls the top-level function `id` with type argument `i64` and argument `x`.
 #[derive(Derivative, Debug, Clone)]
 #[derivative(PartialEq, Eq)]
 pub struct Call {
@@ -26,6 +29,8 @@ pub struct Call {
     pub span: SourceSpan,
     /// The name of the top-level function being called
     pub name: Name,
+    /// The type arguments
+    pub type_args: TypeArgs,
     /// The arguments
     pub args: Arguments,
     /// The (inferred) return type
@@ -44,6 +49,7 @@ impl Print for Call {
     fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
         self.name
             .print(cfg, alloc)
+            .append(self.type_args.print(cfg, alloc))
             .append(self.args.print(cfg, alloc).parens().group())
     }
 }
@@ -71,7 +77,7 @@ impl TypeInference for Call {
 
         match signatures.as_slice() {
             [] => panic!("encountered a function definition with no signature(s)"),
-            [(params, ret_ty)] => {
+            [(_, params, ret_ty)] => {
                 self.collect_call_constraints(params, ret_ty, state, context, expected_ty)
             }
             _ => self.collect_overloaded_call_constraints(&signatures, state, context, expected_ty),
@@ -130,7 +136,7 @@ impl Call {
     /// - `expected_ty` is the type the call must have.
     fn collect_overloaded_call_constraints(
         &mut self,
-        signatures: &[(TypingContext, Ty)],
+        signatures: &[(TypeParams, TypingContext, Ty)],
         state: &mut TypeInferenceState,
         context: &TypingContext,
         expected_ty: Ty,
@@ -155,7 +161,7 @@ impl Call {
         }
 
         // the constraints are created for every alternative, and marked with the alternative made
-        for (alternative, (params, ret_ty)) in signatures.iter().enumerate() {
+        for (alternative, (_, params, ret_ty)) in signatures.iter().enumerate() {
             // marking impossible overloads because of the arity mismatch
             if arg_types.len() != params.bindings.len() {
                 state.constraints.push(VariationalConstraint::impossible_if(
@@ -254,12 +260,13 @@ mod test {
         typing_ctx.add_var("x", Ty::mk_i64());
         symbol_table.defs.insert(
             "simple".to_owned(),
-            vec![(typing_ctx, Ty::mk_ty_var("out_type"))],
+            vec![(TypeParams::default(), typing_ctx, Ty::mk_ty_var("out_type"))],
         );
 
         let mut term = Call {
             span: dummy_span(),
             name: "simple".to_owned(),
+            type_args: TypeArgs::default(),
             args: Arguments {
                 entries: vec![Lit::mk(5).into()],
             },
@@ -296,6 +303,7 @@ mod test {
         let mut term = Call {
             span: dummy_span(),
             name: "simple".to_owned(),
+            type_args: TypeArgs::default(),
             args: Arguments {
                 entries: vec![Lit::mk(5).into()],
             },
@@ -322,7 +330,19 @@ mod test {
         Call {
             span: dummy_span(),
             name: "foo".to_string(),
+            type_args: TypeArgs::default(),
             args: vec![].into(),
+            ret_ty: None,
+            choice_id: None,
+        }
+    }
+
+    fn example_id() -> Call {
+        Call {
+            span: dummy_span(),
+            name: "id".to_string(),
+            type_args: TypeArgs::mk(vec![Ty::mk_i64()]),
+            args: vec![XVar::mk("x").into()].into(),
             ret_ty: None,
             choice_id: None,
         }
@@ -337,15 +357,30 @@ mod test {
     }
 
     #[test]
+    fn display_id() {
+        assert_eq!(
+            example_id().print_to_string(Default::default()),
+            "id[i64](x)"
+        )
+    }
+
+    #[test]
     fn parse_simple() {
         let parser = fun::TermParser::new();
         assert_eq!(parser.parse("foo()"), Ok(example_simple().into()));
+    }
+
+    #[test]
+    fn parse_id() {
+        let parser = fun::TermParser::new();
+        assert_eq!(parser.parse("id[i64](x)"), Ok(example_id().into()));
     }
 
     fn example_extended() -> Call {
         Call {
             span: dummy_span(),
             name: "foo".to_string(),
+            type_args: TypeArgs::default(),
             args: vec![Term::Lit(Lit::mk(2)).into(), XVar::mk("a").into()].into(),
             ret_ty: None,
             choice_id: None,

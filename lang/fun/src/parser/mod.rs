@@ -48,14 +48,13 @@ mod parser_tests {
     use super::*;
     use crate::{
         syntax::{
-            Codata, CtorSig, Data, DtorSig, TypeArgs, TypeContext,
             context::TypingContext,
             program::Program,
             terms::{Lit, Paren, Term, XVar},
             types::Ty,
             util::dummy_span,
         },
-        test_common::def_mult,
+        test_common::{codata_stream, data_list, def_mult},
     };
 
     #[test]
@@ -99,67 +98,83 @@ mod parser_tests {
         assert_eq!(parser.parse("(x : i64, a:cns i64)"), Ok(ctx))
     }
 
-    /// the parser still produces the old style of Type Vars: Type Declaration with no argument.
-    /// They are converted later in the type checking. To enable testing of the parser this function is nice to have.
-    fn make_old_type_var(name: &str) -> Ty {
-        Ty::mk_decl(name, TypeArgs::default())
-    }
-
     #[test]
     fn parse_prog() {
         let parser = fun::ProgParser::new();
-        let mut ctx_cons = TypingContext::default();
-        ctx_cons.add_var("x", make_old_type_var("A"));
-        ctx_cons.add_var(
-            "xs",
-            Ty::mk_decl("List", TypeArgs::mk(vec![make_old_type_var("A")])),
-        );
-        let data_list = Data {
-            span: None,
-            name: "List".to_owned(),
-            type_params: TypeContext::mk(&vec!["A"]),
-            ctors: vec![
-                CtorSig {
-                    span: None,
-                    name: "Nil".to_owned(),
-                    args: TypingContext::default(),
-                },
-                CtorSig {
-                    span: None,
-                    name: "Cons".to_owned(),
-                    args: ctx_cons,
-                },
-            ],
-        };
-
-        let codata_stream = Codata {
-            span: None,
-            name: "Stream".to_owned(),
-            type_params: TypeContext::mk(&vec!["A"]),
-            dtors: vec![
-                DtorSig {
-                    span: None,
-                    name: "head".to_owned(),
-                    args: TypingContext::default(),
-                    cont_ty: make_old_type_var("A"),
-                },
-                DtorSig {
-                    span: None,
-                    name: "tail".to_owned(),
-                    args: TypingContext::default(),
-                    cont_ty: Ty::mk_decl("Stream", TypeArgs::mk(vec![make_old_type_var("A")])),
-                },
-            ],
-        };
-
         let expected = Program {
-            declarations: vec![data_list.into(), codata_stream.into(), def_mult().into()],
+            declarations: vec![
+                data_list().into(),
+                codata_stream().into(),
+                def_mult().into(),
+            ],
         };
         let result = parser.parse(
-            "data List[A] { Nil, Cons(x:A,xs:List[A]) }
-            codata Stream[A] { head : A , tail : Stream[A] }
+            "data List[A+] { Nil, Cons(x:A,xs:List[A]) }
+            codata Stream[A+] { head : A , tail : Stream[A] }
             def mult(l:List[i64]):i64 { l.case[i64] {Nil => 1, Cons(x, xs) => x*mult(xs)} }",
         );
         assert_eq!(result, Ok(expected))
+    }
+
+    #[test]
+    fn parse_mixed_polarity_type_params() {
+        let parser = fun::ProgParser::new();
+        let result = parser.parse("data Box[A+, B-] { Pack(x: A, y: B) }");
+        assert!(result.is_ok(), "expected Ok, got {result:?}");
+    }
+
+    #[test]
+    fn parse_decl_type_param_without_sigil() {
+        let parser = fun::ProgParser::new();
+        let result = parser.parse(
+            "data List[A] { Nil, Cons(x: A, xs: List[A]) }
+            codata Stream[A, B-] { head : A, tail : Stream[A, B] }",
+        );
+        assert!(
+            result.is_ok(),
+            "the type parameters of a data/codata declaration may omit the polarity, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn parse_xtor_type_param_without_sigil_fails() {
+        let parser = fun::ProgParser::new();
+        let result = parser.parse("data Box[A] { Pack[B](x: A, y: B) }");
+        assert!(
+            result.is_err(),
+            "a constructor type parameter without an explicit polarity sigil must not parse"
+        );
+    }
+
+    #[test]
+    fn parse_def_type_param_without_sigil_fails() {
+        let parser = fun::ProgParser::new();
+        let result = parser.parse("def id[A](x: A): A { x }");
+        assert!(
+            result.is_err(),
+            "a definition type parameter without an explicit polarity sigil must not parse"
+        );
+    }
+
+    #[test]
+    fn parse_type_param_with_invalid_sigil_fails() {
+        let parser = fun::ProgParser::new();
+        let result = parser.parse("data Box[A*] { Pack(x: A) }");
+        assert!(
+            result.is_err(),
+            "`*` is not a valid polarity sigil and must not parse"
+        );
+    }
+
+    #[test]
+    fn print_parse_roundtrip_mixed_polarity() {
+        use printer::Print;
+
+        let src = "data Box[A+, B-] { Pack(x: A, y: B) }";
+        let prog_parser = fun::ProgParser::new();
+        let parsed = prog_parser.parse(src).unwrap();
+        let printed = parsed.print_to_string(Default::default());
+        let reparsed = prog_parser.parse(&printed).unwrap();
+        assert_eq!(parsed, reparsed);
     }
 }

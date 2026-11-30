@@ -139,7 +139,7 @@ fn close_type_var(
     visiting.pop();
 
     let mut closed_ty = ty.clone();
-    closed_ty.mut_subst_ty(&inner_types);
+    closed_ty.subst_type_vars(&inner_types);
     closed.insert(var.clone(), closed_ty.clone());
     Ok(closed_ty)
 }

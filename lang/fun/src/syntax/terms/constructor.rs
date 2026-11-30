@@ -28,6 +28,8 @@ pub struct Constructor {
     pub span: SourceSpan,
     /// The constructor name
     pub id: Name,
+    /// The type arguments instantiating the type parameters of the constructor
+    pub type_args: TypeArgs,
     /// The arguments of the constructor
     pub args: Arguments,
     /// The (inferred) type of the constructor
@@ -48,7 +50,10 @@ impl Print for Constructor {
             self.args.print(cfg, alloc).parens()
         };
 
-        alloc.ctor(&self.id).append(args.group())
+        alloc
+            .ctor(&self.id)
+            .append(self.type_args.print(cfg, alloc))
+            .append(args.group())
     }
 }
 
@@ -76,7 +81,7 @@ impl TypeInference for Constructor {
         let data_type = Ty::mk_instance(&data_name, &type_params, &instantiation, Some(self.span));
 
         let ctor_params = match state.symbol_table.ctor_templates.get(&self.id) {
-            Some(ctor_template) => ctor_template.clone().subst_ty(&instantiation),
+            Some((_, ctor_args)) => ctor_args.clone().subst_ty(&instantiation),
             None => {
                 return Err(Error::Undefined {
                     span: Some(self.span),
@@ -131,6 +136,7 @@ mod test {
         let mut term = Constructor {
             span: dummy_span(),
             id: "Nil".to_owned(),
+            type_args: TypeArgs::default(),
             args: vec![].into(),
             ty: None,
         };
@@ -166,11 +172,13 @@ mod test {
         let mut term = Constructor {
             span: dummy_span(),
             id: "Cons".to_owned(),
+            type_args: TypeArgs::default(),
             args: vec![
                 XVar::mk("x").into(),
                 Constructor {
                     span: dummy_span(),
                     id: "Nil".to_owned(),
+                    type_args: TypeArgs::default(),
                     args: vec![].into(),
                     ty: None,
                 }
@@ -213,10 +221,30 @@ mod test {
         assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
     }
 
+    fn existential_ctor() -> Constructor {
+        Constructor {
+            span: dummy_span(),
+            id: "Mk".to_owned(),
+            type_args: TypeArgs::mk(vec![Ty::mk_decl("B", TypeArgs::default())]),
+            args: vec![
+                XVar {
+                    span: dummy_span(),
+                    var: "x".to_owned(),
+                    ty: None,
+                    chi: None,
+                }
+                .into(),
+            ]
+            .into(),
+            ty: None,
+        }
+    }
+
     fn example_nil() -> Constructor {
         Constructor {
             span: dummy_span(),
             id: "Nil".to_owned(),
+            type_args: TypeArgs::default(),
             args: vec![].into(),
             ty: None,
         }
@@ -226,6 +254,7 @@ mod test {
         Constructor {
             span: dummy_span(),
             id: "Tup".to_owned(),
+            type_args: TypeArgs::default(),
             args: vec![Term::Lit(Lit::mk(2)).into(), Term::Lit(Lit::mk(4)).into()].into(),
             ty: None,
         }
@@ -254,5 +283,19 @@ mod test {
     fn parse_tup() {
         let parser = fun::TermParser::new();
         assert_eq!(parser.parse("Tup(2,4)"), Ok(example_tup().into()));
+    }
+
+    #[test]
+    fn parse_existential_ctor() {
+        let parser = fun::TermParser::new();
+        assert_eq!(parser.parse("Mk[B](x)"), Ok(existential_ctor().into()));
+    }
+
+    #[test]
+    fn display_existential_ctor() {
+        assert_eq!(
+            existential_ctor().print_to_string(Default::default()),
+            "Mk[B](x)"
+        )
     }
 }
