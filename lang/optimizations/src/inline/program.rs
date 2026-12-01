@@ -22,22 +22,24 @@ pub fn inline(prog: &mut Prog) {
             def_map.insert(def.name.clone(), DefWithLen { index: i, len});
         }
 
-        let inlined_defs = inline_bfs(&defs, &def_map, &mut max_id);
+        let inlined_defs = inline_bfs(&defs, &def_map, &mut max_id, |len| Budget::new(len));
         (inlined_defs, max_id)
     });
 }
 
 /// Inlines into definitions up to a certain size limit using BFS
-fn inline_bfs(
+fn inline_bfs<F>(
     defs: &[Def],
     def_map: &HashMap<Identifier, DefWithLen>,
     max_id: &mut usize,
-) -> Vec<Def> {
+    calc_budget: F
+) -> Vec<Def> 
+where F: Fn(i32) -> Budget {
     // This makes the pass do way more work
     let mut queue_defs = defs.to_owned();
     let mut queue: VecDeque<(&mut Statement, Budget)> = queue_defs
         .iter_mut()
-        .map(|d| (&mut d.body, Budget::new(def_map[&d.name].len)))
+        .map(|d| (&mut d.body, calc_budget(def_map[&d.name].len)))
         .collect();
     while let Some((stmt, budget)) = queue.pop_front() {
         if budget.get() <= 0 {
