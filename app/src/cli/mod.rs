@@ -10,9 +10,9 @@ mod compile;
 mod fmt;
 mod focus;
 mod gen_completions;
-mod inline;
 mod linearize;
 mod monomorphize;
+mod optimize;
 mod shrink;
 mod split;
 mod texify;
@@ -48,9 +48,9 @@ pub fn exec() -> miette::Result<()> {
         Focus(args) => focus::exec(args, !cli.no_color),
         Fmt(args) => fmt::exec(args, !cli.no_color),
         Linearize(args) => linearize::exec(args, !cli.no_color),
+        Optimize(args) => optimize::exec(args, !cli.no_color),
         Shrink(args) => shrink::exec(args, !cli.no_color),
         Split(args) => split::exec(args, !cli.no_color),
-        Inline(args) => inline::exec(args, !cli.no_color),
         Texify(args) => texify::exec(args),
         GenerateCompletion(args) => gen_completions::exec(args),
         Monomorphize(args) => monomorphize::exec(args, !cli.no_color),
@@ -89,10 +89,10 @@ enum Command {
     Linearize(linearize::Args),
     /// Shrink the definitions of a file to AxCut
     Shrink(shrink::Args),
+    /// Optimize an AxCut program
+    Optimize(optimize::Args),
     /// Type-split the declarations of a file
     Split(split::Args),
-    /// Run an inline pass on an AxCut program
-    Inline(inline::Args),
     /// Print program representations as LaTeX code
     Texify(texify::Args),
     /// Generate completion scripts for various shells
