@@ -3,21 +3,23 @@ use std::{cell::Cell, rc::Rc};
 mod length;
 pub mod program;
 mod uniquify_bound_vars;
+mod def;
+mod statements;
 
 #[derive(Clone)]
-struct Budget {
+struct AllowedGrowth {
     // Making use of Rc<Cell> makes budgets mutably shareable between branches/clauses
     remaining: Rc<Cell<i32>>,
 }
 
-impl Budget {
-    fn new(init: i32) -> Budget {
-        Budget {
+impl AllowedGrowth {
+    fn new(init: i32) -> AllowedGrowth {
+        AllowedGrowth {
             remaining: Rc::new(Cell::new(init)),
         }
     }
 
-    fn decr(&self, by: i32) {
+    fn sub(&self, by: i32) {
         self.remaining.replace(self.remaining.get() - by);
     }
 

@@ -7,7 +7,7 @@ use axcut::syntax::statements::{Call as CallStmt, Clause, Switch as SwitchStmt};
 use axcut::syntax::{ContextBinding, Def, ID, Identifier, TypingContext};
 use axcut::traits::substitution::Subst;
 use axcut::traits::typed_free_vars::TypedFreeVars;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::{collections::HashMap, rc::Rc};
 
 trait Eliminate {
@@ -35,6 +35,7 @@ struct EliminateState<'a> {
     let_bindings: HashMap<Identifier, (Xtor, TypingContext)>,
     create_bindings: HashMap<Identifier, Vec<Clause>>,
     max_id: &'a mut usize,
+    join_points: &'a mut HashSet<Identifier>
 }
 
 impl<'a> EliminateState<'a> {
@@ -123,6 +124,7 @@ impl<'a> EliminateState<'a> {
                     body: subst_body,
                 };
                 lifted.push(def);
+                self.join_points.insert(lifted_ident.clone());
 
                 let call = Call(CallStmt {
                     label: lifted_ident,

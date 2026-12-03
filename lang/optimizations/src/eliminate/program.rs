@@ -1,15 +1,17 @@
 use crate::eliminate::{Eliminate, EliminateState};
-use axcut::syntax::Prog;
+use axcut::syntax::{Identifier, Prog};
 use replace_with::replace_with_or_abort;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-pub fn eliminate(prog: &mut Prog) {
+pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
+    let mut join_points = HashSet::new();
     prog.use_defs_and_max_id(|mut defs, mut max_id| {
         let mut state = EliminateState {
             global_switches: HashMap::new(),
             let_bindings: HashMap::new(),
             create_bindings: HashMap::new(),
             max_id: &mut max_id,
+            join_points: &mut join_points
         };
 
         state.lift_global_switches(&mut defs);
@@ -26,4 +28,5 @@ pub fn eliminate(prog: &mut Prog) {
 
         (defs, max_id)
     });
+    join_points
 }

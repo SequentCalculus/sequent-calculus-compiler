@@ -1,9 +1,11 @@
 //! This crate contains optimization passes for axcut, namely inlining and cut elimination
 
-use axcut::syntax::Prog;
+use std::collections::HashSet;
+
+use axcut::syntax::{Identifier, Prog};
 
 use crate::{
-    dead_code::program::dead_code, eliminate::program::eliminate, inline::program::inline,
+    dead_code::program::{dead_code, function_usages}, eliminate::program::eliminate, inline::program::{inline, inline_bfs, inline_used_once},
 };
 
 mod dead_code;
@@ -23,16 +25,23 @@ pub enum OptMode {
 pub fn optimize(prog: &mut Prog, mode: &OptMode) {
     match mode {
         OptMode::Normal(passes) => {
-            // TODO: what is a good order of these passes?
+            let mut dont_inline: HashSet<Identifier> = HashSet::new();
             for _run in 0..*passes {
-                dead_code(prog);
-                inline(prog);
-                eliminate(prog);
+                let usages = dead_code(prog);
+                inline_used_once(prog, usages);
+                inline_bfs(prog, &dont_inline);
+                let join_points = eliminate(prog);
+                dont_inline.extend(join_points);
             }
+            let usages = dead_code(prog);
+            inline_used_once(prog, usages);
         }
-        OptMode::EliminateOnly => eliminate(prog),
-        OptMode::InlineOnly => inline(prog),
-        OptMode::DeadCodeOnly => dead_code(prog),
+        OptMode::EliminateOnly => { eliminate(prog); },
+        OptMode::InlineOnly => {
+            let usages = function_usages(prog);
+            inline(prog, usages, &HashSet::new());
+        }
+        OptMode::DeadCodeOnly => { dead_code(prog); },
         OptMode::None => {}
     }
 }

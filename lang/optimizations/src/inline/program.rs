@@ -1,131 +1,52 @@
-use axcut::{
-    syntax::{Def, ID, Identifier, Prog, Statement},
-    traits::substitution::Subst,
-};
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    rc::Rc,
-};
+use axcut::syntax::{Def, Identifier, Prog};
+use replace_with::replace_with_or_abort;
+use std::collections::{HashMap, HashSet};
+
+use crate::{dead_code::Usage, inline::statements::InlineUsedOnce};
 
 use super::{
-    Budget,
+    def,
+    AllowedGrowth,
     length::{DefWithLen, Length},
-    uniquify_bound_vars::UniquifyBoundVars,
 };
 
-pub fn inline(prog: &mut Prog) {
-    //TODO: inline all exactly used once defs first
-    prog.use_defs_and_max_id(|defs, mut max_id| {
+pub fn inline_used_once(prog: &mut Prog, usages: HashMap<Identifier, Usage>) {
+    prog.use_defs(|defs| {
+        let (to_inline, mut inline_into): (Vec<Def>, Vec<Def>) =
+            defs.into_iter().partition(|d| usages.get(&d.name).is_some_and(|u| *u == Usage::Once));
+        let mut to_inline: HashMap<Identifier, Def> =
+            to_inline.into_iter().map(|d| (d.name.clone(), d)).collect();
+        
+        for def in inline_into.iter_mut() {
+            replace_with_or_abort(&mut def.body, |body| body.inline_used_once(&mut to_inline));
+        }
+        inline_into
+    });
+}
+
+pub fn inline(prog: &mut Prog, usages: HashMap<Identifier, Usage>, dont_inline: &HashSet<Identifier>) {
+    inline_used_once(prog, usages);
+    inline_bfs(prog, dont_inline);
+}
+
+pub fn inline_bfs(prog: &mut Prog, dont_inline: &HashSet<Identifier>) {
+    prog.use_defs_and_max_id(|mut defs, mut max_id| {
         let mut def_map: HashMap<Identifier, DefWithLen> = HashMap::with_capacity(defs.len());
         for (i, def) in defs.iter().enumerate() {
             let len = def.body.len();
             def_map.insert(def.name.clone(), DefWithLen { index: i, len});
         }
 
-        let inlined_defs = inline_bfs(&defs, &def_map, &mut max_id, |len| Budget::new(len));
-        (inlined_defs, max_id)
-    });
-}
-
-/// Inlines into definitions up to a certain size limit using BFS
-fn inline_bfs<F>(
-    defs: &[Def],
-    def_map: &HashMap<Identifier, DefWithLen>,
-    max_id: &mut usize,
-    calc_budget: F
-) -> Vec<Def> 
-where F: Fn(i32) -> Budget {
-    // This makes the pass do way more work
-    let mut queue_defs = defs.to_owned();
-    let mut queue: VecDeque<(&mut Statement, Budget)> = queue_defs
-        .iter_mut()
-        .map(|d| (&mut d.body, calc_budget(def_map[&d.name].len)))
-        .collect();
-    while let Some((stmt, budget)) = queue.pop_front() {
-        if budget.get() <= 0 {
-            continue;
+        let original_defs = defs.clone();
+        for def in defs.iter_mut() {
+            let len = def_map[&def.name].len;
+            let max_size = 100;
+            if !dont_inline.contains(&def.name) && !(len > max_size) {
+                let allowed_growth = AllowedGrowth::new(max_size - len);
+                def::inline_bfs(def, &original_defs, &def_map, &mut max_id, allowed_growth);
+            }
         }
-        match stmt {
-            Statement::Call(call) => {
-                let mut callee_info;
-                let mut callee;
-                let mut visited: HashSet<ID> = HashSet::new();
-                let mut cycle = false;
-                // Special case: A circular chain of calls, which would never decrease the budget
-                loop {
-                    visited.insert(call.label.id);
-                    callee_info = def_map.get(&call.label).unwrap();
-                    callee = defs[callee_info.index].clone();
-                    let Statement::Call(chain_call) = &callee.body else {
-                        break;
-                    };
-                    if visited.contains(&chain_call.label.id) {
-                        cycle = true;
-                        break;
-                    }
-                    let arg_iter = call.args.bindings.iter().map(|a| a.var.clone());
-                    let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
-                    let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
-                    *call = chain_call.clone().subst_sim(&subst);
-                }
 
-                let growth = callee_info.len - 1;
-                if growth <= budget.get() {
-                    budget.decr(growth);
-                    let arg_iter = call.args.bindings.iter().map(|a| a.var.clone());
-                    let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
-                    let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
-                    let mut renaming = HashMap::from_iter(subst);
-                    let unique_body = callee.body.uniquify_bound_vars(&mut renaming, max_id);
-                    *stmt = unique_body;
-                    if !cycle {
-                        queue.push_back((stmt, budget));
-                    }
-                }
-            }
-            Statement::Create(create) => {
-                for clause in create.clauses.iter_mut() {
-                    let body: &mut Statement = Rc::make_mut(&mut clause.body);
-                    queue.push_back((body, budget.clone()));
-                }
-                let next: &mut Statement = Rc::make_mut(&mut create.next);
-                queue.push_back((next, budget));
-            }
-            Statement::Switch(switch) => {
-                for clause in switch.clauses.iter_mut() {
-                    let body: &mut Statement = Rc::make_mut(&mut clause.body);
-                    queue.push_back((body, budget.clone()));
-                }
-            }
-            Statement::IfC(ifc) => {
-                let thn: &mut Statement = Rc::make_mut(&mut ifc.thenc);
-                let els: &mut Statement = Rc::make_mut(&mut ifc.elsec);
-                queue.push_back((thn, budget.clone()));
-                queue.push_back((els, budget.clone()));
-            }
-            Statement::Substitute(subst) => {
-                let next: &mut Statement = Rc::make_mut(&mut subst.next);
-                queue.push_back((next, budget));
-            }
-            Statement::Let(l) => {
-                let next: &mut Statement = Rc::make_mut(&mut l.next);
-                queue.push_back((next, budget));
-            }
-            Statement::Literal(lit) => {
-                let next: &mut Statement = Rc::make_mut(&mut lit.next);
-                queue.push_back((next, budget));
-            }
-            Statement::Op(op) => {
-                let next: &mut Statement = Rc::make_mut(&mut op.next);
-                queue.push_back((next, budget));
-            }
-            Statement::PrintI64(print) => {
-                let next: &mut Statement = Rc::make_mut(&mut print.next);
-                queue.push_back((next, budget));
-            }
-            Statement::Invoke(_) | Statement::Exit(_) | Statement::Unreachable(_) => {}
-        }
-    }
-
-    queue_defs
+        (defs, max_id)
+    });   
 }

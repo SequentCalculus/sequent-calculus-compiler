@@ -1,3 +1,9 @@
 mod dead_bindings;
-mod label_occurences;
+mod function_usages;
 pub mod program;
+
+#[derive(Debug, PartialEq)]
+pub enum Usage {
+    Once,
+    Multiple
+}

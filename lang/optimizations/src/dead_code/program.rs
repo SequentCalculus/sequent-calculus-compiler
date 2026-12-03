@@ -1,43 +1,42 @@
 use std::collections::{HashMap, HashSet};
 
-use axcut::syntax::{Def, Identifier, Prog};
+use axcut::syntax::{Identifier, Prog};
 use replace_with::replace_with_or_abort;
 
-use super::{dead_bindings::DeadBindings, label_occurences::LabelOccurrences};
+use super::{Usage, dead_bindings::DeadBindings, function_usages::FunctionUsages};
 
-pub fn dead_code(prog: &mut Prog) {
-    prog.use_defs(|defs| {
-        let indices: HashMap<Identifier, usize> = defs
+pub fn function_usages(prog: &Prog) -> HashMap<Identifier, Usage> {
+    let defs = &prog.defs;
+    let indices: HashMap<Identifier, usize> = defs
             .iter()
             .enumerate()
             .map(|(i, d)| (d.name.clone(), i))
             .collect();
-        let mut used_indices = HashSet::from([0]);
-        let entry = &defs[0];
-        entry
-            .body
-            .label_occurrences(&defs, &indices, &mut used_indices);
+    let entry = &defs[0];
+    let mut usages = HashMap::from([(entry.name.clone(), Usage::Multiple)]);
+    entry.body.function_usages(&defs, &indices, &mut usages);
+    usages
+}
 
-        let mut used_defs: Vec<Def> = defs
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, d)| {
-                if used_indices.contains(&i) {
-                    Some(d)
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        for def in used_defs.iter_mut() {
-            replace_with_or_abort(&mut def.body, |body| {
-                body.dead_bindings(&mut HashSet::new())
-            });
-        }
-
-        used_defs
+pub fn dead_functions(prog: &mut Prog, usages: &HashMap<Identifier, Usage>) {
+    prog.use_defs(|defs| {
+        defs.into_iter().filter(|d| usages.contains_key(&d.name)).collect()
     });
+}
+
+pub fn dead_bindings(prog: &mut Prog) {
+    for def in prog.defs.iter_mut() {
+        replace_with_or_abort(&mut def.body, |body| {
+            body.dead_bindings(&mut HashSet::new())
+        });
+    }
+}
+
+pub fn dead_code(prog: &mut Prog) -> HashMap<Identifier, Usage> {
+    let usages = function_usages(prog);
+    dead_functions(prog, &usages);
+    dead_bindings(prog);
+    usages
 }
 
 #[cfg(test)]
@@ -55,10 +54,33 @@ mod tests {
         let used_by_unused = def!(id!("ubu"), [bind!(id!("z"))],
             call!(id!("u"), [bind!(id!("z"))]));
         let mut prog = prog!([main.clone(), unused, used_by_unused]);
-        dead_code(&mut prog);
-
         let expected = prog!([main]);
+        let usages = function_usages(&mut prog);
+        dead_functions(&mut prog, &usages);
+        assert_eq!(usages, HashMap::from([(id!("main"), Usage::Multiple)]));
         assert_eq!(prog, expected);
+    }
+
+    #[test]
+    fn used_once_transitive() {
+        let main = def!(id!("main"), [],
+            call!(id!("a"), []));
+        let a = def!(id!("a"), [],
+            call!(id!("b"), []));
+        let b = def!(id!("b"), [],
+            call!(id!("c"), []));
+        let c = def!(id!("c"), [],
+            lit!(42, id!("x"),
+            exit!(id!("x"))));
+        let prog = prog!([main, a, b, c]);
+        let usages = function_usages(&prog);
+        let expected_usages = HashMap::from([
+            (id!("main"), Usage::Multiple),
+            (id!("a"), Usage::Once),
+            (id!("b"), Usage::Once),
+            (id!("c"), Usage::Once)
+        ]);
+        assert_eq!(usages, expected_usages);
     }
 
     #[test]
@@ -72,7 +94,13 @@ mod tests {
         
         let mut prog = prog!([main.clone(), a, b]);
         let expected = prog.clone();
-        dead_code(&mut prog);
+        let usages = dead_code(&mut prog);
+        let expected_usages = HashMap::from([
+            (id!("main"), Usage::Multiple),
+            (id!("a"), Usage::Multiple),
+            (id!("b"), Usage::Once)
+        ]);
+        assert_eq!(usages, expected_usages);
         assert_eq!(prog, expected);
     }
 
@@ -93,7 +121,7 @@ mod tests {
                 clause!(id!("C", 10), [], exit!(id!("default", 1)))
             ]))))))));
         let mut prog = prog!([main]);
-        dead_code(&mut prog);
+        dead_bindings(&mut prog);
         let expected = prog!([def!(id!("main"), [],
             lit!(0, id!("default", 1),
             lit!(42, id!("alive", 2),
