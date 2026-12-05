@@ -1,8 +1,17 @@
 //! Mutable bookkeeping for Core pattern compilation.
 
+use super::matrix::atoms;
+
 use std::collections::BTreeSet;
 
-use crate::syntax::{ContextBinding, Def, ID, Identifier, Prog, TypingContext, fresh_identifier};
+use crate::{
+    pattern_compilation::failure::{FailureTarget, free_context},
+    syntax::{
+        Arguments, Call, Chirality, Cns, ContextBinding, Def, ID, Identifier, Prd, Prog, Statement,
+        Term, TypingContext, XVar, fresh_identifier,
+    },
+    traits::{Subst, Typed},
+};
 
 /// Mutable bookkeeping shared by recursive calls of pattern compilation.
 ///
@@ -68,6 +77,63 @@ impl CompilationState {
         }
 
         res_context
+    }
+
+    /// Lifts a compiled fallback body into a fresh top-level definition.
+    ///
+    /// Its free atoms become call arguments - handler parameters receive fresh IDs.
+    pub fn lift_failure(&mut self, body: Statement) -> FailureTarget {
+        let free = free_context(&body);
+        let parameters = self.fresh_context(&free);
+
+        let mut prd_subst: Vec<(Identifier, Term<Prd>)> = vec![];
+        let mut cns_subst: Vec<(Identifier, Term<Cns>)> = vec![];
+
+        for (original, parameter) in free.bindings.iter().zip(&parameters.bindings) {
+            match original.chi {
+                Chirality::Prd => {
+                    let xvar = Term::XVar(XVar {
+                        prdcns: Prd,
+                        var: parameter.var.clone(),
+                        ty: parameter.ty.clone(),
+                    });
+                    prd_subst.push((original.var.clone(), xvar));
+                }
+                Chirality::Cns => {
+                    let xvar = Term::XVar(XVar {
+                        prdcns: Cns,
+                        var: parameter.var.clone(),
+                        ty: parameter.ty.clone(),
+                    });
+                    cns_subst.push((original.var.clone(), xvar));
+                }
+            }
+        }
+
+        let call_ty = body.get_type();
+        let renamed_body = body.subst_sim(&prd_subst, &cns_subst);
+        let handler_name = self.fresh_def_name();
+
+        let handler_def = Def {
+            name: handler_name.clone(),
+            context: parameters,
+            body: renamed_body,
+        };
+
+        self.generated_defs.push(handler_def);
+
+        let original_subjects = atoms(&free);
+        let mut args = Arguments::default();
+
+        for subject in original_subjects {
+            args.entries.push(subject.to_argument());
+        }
+
+        FailureTarget::Call(Call {
+            name: handler_name,
+            args,
+            ty: call_ty,
+        })
     }
 }
 
@@ -272,5 +338,392 @@ mod tests {
         assert_eq!(fresh, TypingContext::default());
         assert_eq!(state.max_id, program.max_id);
         assert_eq!(state.fresh_local("x").id, 41);
+    }
+}
+
+#[cfg(test)]
+mod lifting_tests {
+    use super::*;
+    use crate::pattern_compilation::failure::{FailureTarget, free_context};
+    use crate::syntax::arguments::Argument;
+    use crate::syntax::statements::print::PrintI64;
+    use crate::syntax::*;
+    use crate::traits::Subst;
+    use std::collections::BTreeSet;
+    use std::rc::Rc;
+
+    fn id(name: &str, number: ID) -> Identifier {
+        Identifier {
+            name: name.to_string(),
+            id: number,
+        }
+    }
+
+    fn p(name: &str, number: ID) -> Term<Prd> {
+        Term::XVar(XVar {
+            prdcns: Prd,
+            var: id(name, number),
+            ty: Ty::I64,
+        })
+    }
+
+    fn c(name: &str, number: ID) -> Term<Cns> {
+        Term::XVar(XVar {
+            prdcns: Cns,
+            var: id(name, number),
+            ty: Ty::I64,
+        })
+    }
+
+    fn integer(value: i64) -> Term<Prd> {
+        Term::Literal(Literal { lit: value })
+    }
+
+    fn exit(value: i64) -> Statement {
+        Statement::Exit(Exit {
+            arg: Rc::new(integer(value)),
+            ty: Ty::I64,
+        })
+    }
+
+    fn cut(producer: Term<Prd>, consumer: Term<Cns>) -> Statement {
+        Statement::Cut(Cut {
+            producer: Rc::new(producer),
+            consumer: Rc::new(consumer),
+            ty: Ty::I64,
+        })
+    }
+
+    fn print(arg: Term<Prd>, next: Statement) -> Statement {
+        Statement::PrintI64(PrintI64 {
+            newline: true,
+            arg: Rc::new(arg),
+            next: Rc::new(next),
+        })
+    }
+
+    fn program(body: Statement) -> Prog {
+        Prog {
+            defs: vec![Def {
+                name: id("main", 0),
+                context: TypingContext {
+                    bindings: vec![
+                        ContextBinding {
+                            var: id("k", 3),
+                            chi: Chirality::Cns,
+                            ty: Ty::I64,
+                        },
+                        ContextBinding {
+                            var: id("a", 1),
+                            chi: Chirality::Prd,
+                            ty: Ty::I64,
+                        },
+                        ContextBinding {
+                            var: id("b", 2),
+                            chi: Chirality::Prd,
+                            ty: Ty::I64,
+                        },
+                        ContextBinding {
+                            var: id("unused", 100),
+                            chi: Chirality::Prd,
+                            ty: Ty::I64,
+                        },
+                    ],
+                },
+                body,
+            }],
+            data_types: vec![DataDeclaration {
+                dat: Data,
+                name: id("Box", 0),
+                xtors: vec![CtorSig {
+                    xtor: Data,
+                    name: id("Boxed", 0),
+                    args: TypingContext {
+                        bindings: vec![ContextBinding {
+                            var: id("field", 0),
+                            chi: Chirality::Prd,
+                            ty: Ty::I64,
+                        }],
+                    },
+                }],
+            }],
+            codata_types: vec![],
+            max_id: 100,
+        }
+    }
+
+    fn as_call(target: &FailureTarget) -> &Call {
+        match target {
+            FailureTarget::Call(call) => call,
+            FailureTarget::Impossible => {
+                panic!("Expected a generated handler call")
+            }
+        }
+    }
+
+    /// Applies Core's parameter substitution to a generated handler body.
+    fn instantiate(handler: &Def, call: &Call) -> Statement {
+        assert_eq!(handler.name, call.name);
+        assert_eq!(handler.context.bindings.len(), call.args.entries.len());
+
+        let mut producers = vec![];
+        let mut consumers = vec![];
+
+        for (binding, argument) in handler.context.bindings.iter().zip(&call.args.entries) {
+            match (&binding.chi, argument) {
+                (Chirality::Prd, Argument::Producer(term)) => {
+                    producers.push((binding.var.clone(), term.clone()));
+                }
+                (Chirality::Cns, Argument::Consumer(term)) => {
+                    consumers.push((binding.var.clone(), term.clone()));
+                }
+                _ => panic!("Handler parameter and argument chiralities differ"),
+            }
+        }
+
+        handler.body.clone().subst_sim(&producers, &consumers)
+    }
+
+    fn assert_rewritten_program_is_well_typed(
+        original: &Prog,
+        state: &CompilationState,
+        target: &FailureTarget,
+    ) {
+        assert_eq!(crate::typing::check_program(original), Ok(()));
+
+        let mut rewritten = original.clone();
+        rewritten.defs[0].body = target.emit();
+        rewritten.defs.extend(state.generated_defs.clone());
+        rewritten.max_id = state.max_id;
+
+        assert_eq!(crate::typing::check_program(&rewritten), Ok(()));
+    }
+
+    #[test]
+    fn lifting_passes_original_atoms_and_renames_all_free_occurrences() {
+        let body = print(p("a", 1), cut(p("a", 1), c("k", 3)));
+        let original = program(body.clone());
+        let mut state = CompilationState::new(&original);
+
+        let target = state.lift_failure(body.clone());
+        let call = as_call(&target);
+
+        assert_eq!(state.generated_defs.len(), 1);
+        let handler = &state.generated_defs[0];
+
+        assert_eq!(
+            call.args.entries,
+            vec![Argument::Producer(p("a", 1)), Argument::Consumer(c("k", 3)),]
+        );
+        assert_eq!(handler.context.bindings.len(), 2);
+
+        let ids: BTreeSet<_> = handler
+            .context
+            .bindings
+            .iter()
+            .map(|binding| binding.var.id)
+            .collect();
+
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().all(|id| *id > original.max_id));
+        assert_eq!(free_context(&handler.body), handler.context);
+        assert_eq!(instantiate(handler, call), body);
+        assert_eq!(target.emit(), Statement::Call(call.clone()));
+
+        assert_rewritten_program_is_well_typed(&original, &state, &target);
+    }
+
+    #[test]
+    fn closed_fallback_needs_no_parameters_or_arguments() {
+        let body = exit(7);
+        let original = program(body.clone());
+        let mut state = CompilationState::new(&original);
+
+        let target = state.lift_failure(body.clone());
+        let call = as_call(&target);
+        let handler = &state.generated_defs[0];
+
+        assert!(call.args.entries.is_empty());
+        assert!(handler.context.bindings.is_empty());
+        assert_eq!(state.max_id, original.max_id);
+        assert_eq!(instantiate(handler, call), body);
+
+        assert_rewritten_program_is_well_typed(&original, &state, &target);
+    }
+
+    #[test]
+    fn flat_case_fields_are_not_captured_and_call_metadata_is_preserved() {
+        let box_type = Ty::Decl(id("Box", 0));
+
+        let body = Statement::Cut(Cut {
+            producer: Rc::new(Term::Xtor(Xtor {
+                prdcns: Prd,
+                name: id("Boxed", 0),
+                args: Arguments {
+                    entries: vec![Argument::Producer(p("a", 1))],
+                },
+                ty: box_type.clone(),
+            })),
+            consumer: Rc::new(Term::XCase(XCase {
+                prdcns: Cns,
+                clauses: vec![Clause {
+                    prdcns: Cns,
+                    xtor: id("Boxed", 0),
+                    context: TypingContext {
+                        bindings: vec![ContextBinding {
+                            var: id("local", 4),
+                            chi: Chirality::Prd,
+                            ty: Ty::I64,
+                        }],
+                    },
+                    body: Rc::new(cut(p("local", 4), c("k", 3))),
+                }],
+                ty: box_type.clone(),
+            })),
+            ty: box_type.clone(),
+        });
+
+        let original = program(body.clone());
+        let mut state = CompilationState::new(&original);
+
+        let target = state.lift_failure(body.clone());
+        let call = as_call(&target);
+        let handler = &state.generated_defs[0];
+
+        assert_eq!(handler.context.bindings.len(), 2);
+        assert_eq!(
+            call.args.entries,
+            vec![Argument::Producer(p("a", 1)), Argument::Consumer(c("k", 3)),]
+        );
+        assert_eq!(call.ty, box_type);
+        assert_eq!(instantiate(handler, call), body);
+
+        assert_rewritten_program_is_well_typed(&original, &state, &target);
+    }
+
+    #[test]
+    fn lifting_preserves_inner_mu_tilde_bindings() {
+        let inner = Term::Mu(Mu {
+            prdcns: Cns,
+            variable: id("a", 4),
+            statement: Rc::new(cut(p("a", 4), c("k", 3))),
+            ty: Ty::I64,
+        });
+
+        let body = print(p("a", 1), cut(integer(0), inner));
+        let original = program(body.clone());
+        let mut state = CompilationState::new(&original);
+
+        let target = state.lift_failure(body.clone());
+        let call = as_call(&target);
+        let handler = &state.generated_defs[0];
+
+        assert_eq!(handler.context.bindings.len(), 2);
+        assert_eq!(instantiate(handler, call), body);
+
+        assert_rewritten_program_is_well_typed(&original, &state, &target);
+    }
+
+    #[test]
+    fn lifting_preserves_inner_mu_bindings() {
+        let inner = Term::Mu(Mu {
+            prdcns: Prd,
+            variable: id("k", 5),
+            statement: Rc::new(cut(p("a", 1), c("k", 5))),
+            ty: Ty::I64,
+        });
+
+        let body = cut(inner, c("k", 3));
+        let original = program(body.clone());
+        let mut state = CompilationState::new(&original);
+
+        let target = state.lift_failure(body.clone());
+        let call = as_call(&target);
+        let handler = &state.generated_defs[0];
+
+        assert_eq!(handler.context.bindings.len(), 2);
+        assert_eq!(instantiate(handler, call), body);
+
+        assert_rewritten_program_is_well_typed(&original, &state, &target);
+    }
+
+    #[test]
+    fn lifting_a_handler_call_forwards_its_dependencies() {
+        let body = cut(p("a", 1), c("k", 3));
+        let original = program(body.clone());
+        let mut state = CompilationState::new(&original);
+
+        let first = state.lift_failure(body.clone());
+        let second = state.lift_failure(first.emit());
+        let call = as_call(&second);
+
+        assert_eq!(state.generated_defs.len(), 2);
+
+        let first_call_statement = instantiate(&state.generated_defs[1], call);
+
+        assert_eq!(first_call_statement, first.emit());
+
+        let Statement::Call(first_call) = first_call_statement else {
+            panic!("Expected a call to the earlier failure handler");
+        };
+
+        assert_eq!(instantiate(&state.generated_defs[0], &first_call,), body);
+
+        assert_rewritten_program_is_well_typed(&original, &state, &second);
+    }
+
+    #[test]
+    fn repeated_lifting_uses_distinct_names_and_parameter_ids() {
+        let body = cut(p("a", 1), c("k", 3));
+        let mut original = program(body.clone());
+
+        original.defs.push(Def {
+            name: id("match_fail_0", 0),
+            context: TypingContext::default(),
+            body: exit(0),
+        });
+
+        let mut state = CompilationState::new(&original);
+
+        let first = state.lift_failure(body.clone());
+        let second = state.lift_failure(body);
+        let first_call = as_call(&first);
+        let second_call = as_call(&second);
+
+        assert_ne!(first_call.name, second_call.name);
+        assert_ne!(first_call.name.name, "match_fail_0");
+        assert_ne!(second_call.name.name, "match_fail_0");
+
+        let ids: BTreeSet<_> = state
+            .generated_defs
+            .iter()
+            .flat_map(|def| def.context.bindings.iter().map(|binding| binding.var.id))
+            .collect();
+
+        assert_eq!(ids.len(), 4);
+        assert!(ids.iter().all(|id| *id > original.max_id));
+
+        assert_rewritten_program_is_well_typed(&original, &state, &second);
+    }
+
+    #[test]
+    fn impossible_emits_a_closed_well_typed_nonzero_exit() {
+        let target = FailureTarget::Impossible;
+        let emitted = target.emit();
+        let original = program(exit(0));
+        let state = CompilationState::new(&original);
+
+        let Statement::Exit(exit) = &emitted else {
+            panic!("Expected an exit for the impossible failure target");
+        };
+
+        let Term::Literal(literal) = exit.arg.as_ref() else {
+            panic!("Expected an integer exit code");
+        };
+
+        assert_ne!(literal.lit, 0);
+        assert!(free_context(&emitted).bindings.is_empty());
+
+        assert_rewritten_program_is_well_typed(&original, &state, &target);
     }
 }
