@@ -95,7 +95,7 @@ pub struct PatternSignature<'a> {
 
 impl<'a> PatternSignature<'a> {
     /// Finds a data declaration by its type name.
-    fn find_data_type(&self, name: &Identifier) -> Option<&DataDeclaration> {
+    pub(crate) fn find_data_type(&self, name: &Identifier) -> Option<&DataDeclaration> {
         self.data_types
             .iter()
             .find(|declaration| &declaration.name == name)
@@ -116,7 +116,7 @@ impl<'a> PatternSignature<'a> {
     }
 
     /// Finds a codata declaration by its type name.
-    fn find_codata_type(&self, name: &Identifier) -> Option<&CodataDeclaration> {
+    pub(crate) fn find_codata_type(&self, name: &Identifier) -> Option<&CodataDeclaration> {
         self.codata_types
             .iter()
             .find(|declaration| &declaration.name == name)
