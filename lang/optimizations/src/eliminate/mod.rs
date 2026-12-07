@@ -35,7 +35,7 @@ struct EliminateState<'a> {
     let_bindings: HashMap<Identifier, (Xtor, TypingContext)>,
     create_bindings: HashMap<Identifier, Vec<Clause>>,
     max_id: &'a mut usize,
-    join_points: &'a mut HashSet<Identifier>
+    join_points: &'a mut HashSet<Identifier>,
 }
 
 impl<'a> EliminateState<'a> {

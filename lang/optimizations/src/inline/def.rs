@@ -1,6 +1,12 @@
-use std::{collections::{HashMap, HashSet, VecDeque}, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    rc::Rc,
+};
 
-use axcut::{syntax::{Def, ID, Identifier, Statement}, traits::substitution::Subst};
+use axcut::{
+    syntax::{Def, ID, Identifier, Statement},
+    traits::substitution::Subst,
+};
 
 use crate::inline::{AllowedGrowth, length::DefWithLen, uniquify_bound_vars::UniquifyBoundVars};
 
@@ -10,7 +16,7 @@ pub fn inline_bfs(
     defs: &[Def],
     def_map: &HashMap<Identifier, DefWithLen>,
     max_id: &mut usize,
-    allowed_growth: AllowedGrowth
+    allowed_growth: AllowedGrowth,
 ) {
     let mut queue = VecDeque::new();
     queue.push_back((&mut def.body, allowed_growth));
@@ -98,5 +104,5 @@ pub fn inline_bfs(
             }
             Statement::Invoke(_) | Statement::Exit(_) | Statement::Unreachable(_) => {}
         }
-    }    
+    }
 }

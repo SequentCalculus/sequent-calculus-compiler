@@ -1,10 +1,10 @@
 use std::{cell::Cell, rc::Rc};
 
+mod def;
 mod length;
 pub mod program;
-mod uniquify_bound_vars;
-mod def;
 mod statements;
+pub(crate) mod uniquify_bound_vars;
 
 #[derive(Clone)]
 struct AllowedGrowth {

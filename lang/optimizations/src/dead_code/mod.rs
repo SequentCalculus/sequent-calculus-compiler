@@ -5,5 +5,5 @@ pub mod program;
 #[derive(Debug, PartialEq)]
 pub enum Usage {
     Once,
-    Multiple
+    Multiple,
 }

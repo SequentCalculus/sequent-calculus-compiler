@@ -8,19 +8,21 @@ use super::{Usage, dead_bindings::DeadBindings, function_usages::FunctionUsages}
 pub fn function_usages(prog: &Prog) -> HashMap<Identifier, Usage> {
     let defs = &prog.defs;
     let indices: HashMap<Identifier, usize> = defs
-            .iter()
-            .enumerate()
-            .map(|(i, d)| (d.name.clone(), i))
-            .collect();
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.name.clone(), i))
+        .collect();
     let entry = &defs[0];
     let mut usages = HashMap::from([(entry.name.clone(), Usage::Multiple)]);
-    entry.body.function_usages(&defs, &indices, &mut usages);
+    entry.body.function_usages(defs, &indices, &mut usages);
     usages
 }
 
 pub fn dead_functions(prog: &mut Prog, usages: &HashMap<Identifier, Usage>) {
     prog.use_defs(|defs| {
-        defs.into_iter().filter(|d| usages.contains_key(&d.name)).collect()
+        defs.into_iter()
+            .filter(|d| usages.contains_key(&d.name))
+            .collect()
     });
 }
 
@@ -46,16 +48,20 @@ mod tests {
 
     #[test]
     fn unused_transitive() {
-        let main = def!(id!("main"), [],
-            lit!(3, id!("x"),
-            exit!(id!("x"))));
-        let unused = def!(id!("u"), [bind!(id!("y"))],
-            call!(id!("ubu"), [bind!(id!("y"))]));
-        let used_by_unused = def!(id!("ubu"), [bind!(id!("z"))],
-            call!(id!("u"), [bind!(id!("z"))]));
+        let main = def!(id!("main"), [], lit!(3, id!("x"), exit!(id!("x"))));
+        let unused = def!(
+            id!("u"),
+            [bind!(id!("y"))],
+            call!(id!("ubu"), [bind!(id!("y"))])
+        );
+        let used_by_unused = def!(
+            id!("ubu"),
+            [bind!(id!("z"))],
+            call!(id!("u"), [bind!(id!("z"))])
+        );
         let mut prog = prog!([main.clone(), unused, used_by_unused]);
         let expected = prog!([main]);
-        let usages = function_usages(&mut prog);
+        let usages = function_usages(&prog);
         dead_functions(&mut prog, &usages);
         assert_eq!(usages, HashMap::from([(id!("main"), Usage::Multiple)]));
         assert_eq!(prog, expected);
@@ -63,42 +69,34 @@ mod tests {
 
     #[test]
     fn used_once_transitive() {
-        let main = def!(id!("main"), [],
-            call!(id!("a"), []));
-        let a = def!(id!("a"), [],
-            call!(id!("b"), []));
-        let b = def!(id!("b"), [],
-            call!(id!("c"), []));
-        let c = def!(id!("c"), [],
-            lit!(42, id!("x"),
-            exit!(id!("x"))));
+        let main = def!(id!("main"), [], call!(id!("a"), []));
+        let a = def!(id!("a"), [], call!(id!("b"), []));
+        let b = def!(id!("b"), [], call!(id!("c"), []));
+        let c = def!(id!("c"), [], lit!(42, id!("x"), exit!(id!("x"))));
         let prog = prog!([main, a, b, c]);
         let usages = function_usages(&prog);
         let expected_usages = HashMap::from([
             (id!("main"), Usage::Multiple),
             (id!("a"), Usage::Once),
             (id!("b"), Usage::Once),
-            (id!("c"), Usage::Once)
+            (id!("c"), Usage::Once),
         ]);
         assert_eq!(usages, expected_usages);
     }
 
     #[test]
     fn mutual_rec() {
-        let main = def!(id!("main"), [],
-            call!(id!("a"), []));
-        let a = def!(id!("a"), [],
-            call!(id!("b"), []));
-        let b = def!(id!("b"), [],
-            call!(id!("a"), []));
-        
+        let main = def!(id!("main"), [], call!(id!("a"), []));
+        let a = def!(id!("a"), [], call!(id!("b"), []));
+        let b = def!(id!("b"), [], call!(id!("a"), []));
+
         let mut prog = prog!([main.clone(), a, b]);
         let expected = prog.clone();
         let usages = dead_code(&mut prog);
         let expected_usages = HashMap::from([
             (id!("main"), Usage::Multiple),
             (id!("a"), Usage::Multiple),
-            (id!("b"), Usage::Once)
+            (id!("b"), Usage::Once),
         ]);
         assert_eq!(usages, expected_usages);
         assert_eq!(prog, expected);
@@ -106,6 +104,7 @@ mod tests {
 
     #[test]
     fn dead_bindings_over_branches() {
+        #[rustfmt::skip]
         let main = def!(id!("main"), [],
             lit!(41, id!("dead", 0),
             lit!(0, id!("default", 1),
@@ -122,6 +121,7 @@ mod tests {
             ]))))))));
         let mut prog = prog!([main]);
         dead_bindings(&mut prog);
+        #[rustfmt::skip]
         let expected = prog!([def!(id!("main"), [],
             lit!(0, id!("default", 1),
             lit!(42, id!("alive", 2),

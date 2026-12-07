@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use axcut::{syntax::{Def, ID, Identifier, Statement, statements::Clause}, traits::substitution::Subst};
+use axcut::{
+    syntax::{Def, ID, Identifier, Statement, statements::Clause},
+    traits::substitution::Subst,
+};
 pub trait InlineUsedOnce {
     fn inline_used_once(self, to_inline: &mut HashMap<Identifier, Def>) -> Self;
 }
@@ -52,8 +55,8 @@ impl InlineUsedOnce for Statement {
                 create.clauses = create.clauses.inline_used_once(to_inline);
                 create.next = create.next.inline_used_once(to_inline);
                 create.into()
-            },
-            Statement::Exit(_) | Statement::Invoke(_) | Statement::Unreachable(_)  => self
+            }
+            Statement::Exit(_) | Statement::Invoke(_) | Statement::Unreachable(_) => self,
         }
     }
 }
@@ -70,6 +73,7 @@ impl InlineUsedOnce for Vec<Clause> {
             .map(|mut cl| {
                 cl.body = cl.body.inline_used_once(to_inline);
                 cl
-            }).collect()
+            })
+            .collect()
     }
 }

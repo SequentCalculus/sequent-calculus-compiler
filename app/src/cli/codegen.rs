@@ -30,7 +30,11 @@ pub struct Args {
 }
 
 pub fn exec(cmd: Args) -> miette::Result<()> {
-    let opt_mode = if cmd.no_opt { OptMode::None } else { OptMode::Normal(DEFAULT_NUM_PASSES) };
+    let opt_mode = if cmd.no_opt {
+        OptMode::None
+    } else {
+        OptMode::Normal(DEFAULT_NUM_PASSES)
+    };
     let mut drv = Driver::new_with_opt_mode(opt_mode);
     drv.set_split(!cmd.no_split);
     let linearized = drv.linearized(&cmd.filepath);

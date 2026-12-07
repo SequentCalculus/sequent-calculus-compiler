@@ -30,13 +30,13 @@ impl FunctionUsages for Statement {
                         let def = &defs[index];
                         def.body.function_usages(defs, indices, used_labels);
                     }
-                    Some(Usage::Once) => { used_labels.insert(callee.clone(), Usage::Multiple); },
+                    Some(Usage::Once) => {
+                        used_labels.insert(callee.clone(), Usage::Multiple);
+                    }
                     Some(Usage::Multiple) => {}
                 }
             }
-            Statement::Substitute(subst) => {
-                subst.next.function_usages(defs, indices, used_labels)
-            }
+            Statement::Substitute(subst) => subst.next.function_usages(defs, indices, used_labels),
             Statement::Let(l) => l.next.function_usages(defs, indices, used_labels),
             Statement::Switch(switch) => {
                 for clause in switch.clauses.iter() {
