@@ -7,9 +7,12 @@ use printer::*;
 
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::inference::TypeInference;
+use crate::typing::inference::TypeInferenceState;
+use crate::typing::inference::VariationalConstraint;
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
-use std::collections::HashMap;
 use std::collections::HashSet;
 
 /// This struct defines a copattern match of a codata type. It consists of a list of clauses, and
@@ -53,130 +56,87 @@ impl From<New> for Term {
     }
 }
 
-impl Check for New {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for New {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        let (name, type_args) = match expected {
-            Ty::I64 { .. } => {
-                return Err(Error::ExpectedI64ForNew { span: self.span });
-            }
-            Ty::Decl {
-                name, type_args, ..
-            } => (name, type_args),
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        let Some(first_clause) = self.clauses.first() else {
+            return Err(Error::EmptyMatch { span: self.span });
         };
+        self.ty = Some(expected_ty.clone());
 
-        // the name of the instance of the data type in the symbol table, the instance must exists
-        // already
-        let type_name = name.clone() + &type_args.print_to_string(None);
-        let expected_dtors = match symbol_table.types.get(&type_name) {
-            Some((Polarity::Codata, _type_args, dtors)) => dtors.clone(),
-            Some((Polarity::Data, _, _)) => {
-                return Err(Error::ExpectedDataForNew {
+        // the codata type implemented is the one declaring the destructor of the first clause
+        let (codata_name, type_params, declared_xtors) = state
+            .symbol_table
+            .codata_type_of_dtor(&first_clause.xtor, self.span)?;
+
+        // the type parameters of the codata type are instantiated with fresh type variables once,
+        // so they stay consistent across all clauses of this new-block
+        let instantiation = type_params.instantiate(&[], self.span, &mut state.fresh_names)?;
+
+        for clause in &mut self.clauses {
+            // checking that that type of the clause is the same for all clauses
+            let (clause_type, _, _) = state
+                .symbol_table
+                .codata_type_of_dtor(&clause.xtor, self.span)?;
+            if clause_type != codata_name {
+                return Err(Error::Mismatch {
                     span: self.span,
-                    data: type_name,
+                    expected: format!("a clause of Type {codata_name}"),
+                    got: format!("a clause of Type {clause_type}"),
                 });
             }
-            None => {
+
+            let Some((own_type_params, dtor_params, out_type)) =
+                state.symbol_table.dtor_templates.get(&clause.xtor).cloned()
+            else {
                 return Err(Error::Undefined {
                     span: Some(self.span),
-                    name: type_name,
-                });
-            }
-        };
-
-        let mut new_clauses = vec![];
-        for dtor in expected_dtors {
-            // the name of the constructor in the symbol table for the instantiated data type
-            let dtor_name = dtor.clone() + &type_args.print_to_string(None);
-            let mut clause = if let Some(position) =
-                self.clauses.iter().position(|clause| clause.xtor == dtor)
-            {
-                self.clauses.swap_remove(position)
-            } else {
-                return Err(Error::MissingDtorInNew {
-                    span: self.span,
-                    dtor: dtor.clone(),
+                    name: clause.xtor.clone(),
                 });
             };
 
-            let (own_type_params, dtor_args, dtor_ret_ty) = match symbol_table.dtors.get(&dtor_name)
-            {
-                None => {
-                    return Err(Error::Undefined {
-                        span: Some(self.span),
-                        name: dtor_name.clone(),
-                    });
-                }
-                Some((own_type_params, dtor_args, dtor_ret_ty)) => (
-                    own_type_params.clone(),
-                    dtor_args.clone(),
-                    dtor_ret_ty.clone(),
-                ),
-            };
+            // the own type parameters of the destructor are bound by the clause
+            let mut clause_instantiation = instantiation.clone();
+            clause_instantiation.extend(clause.type_param_instantiation(&own_type_params)?);
+            let dtor_params = dtor_params.subst_ty(&clause_instantiation);
+            let out_type = out_type.subst_ty(&clause_instantiation);
 
-            clause.context_names.no_dups(&dtor_name)?;
-
-            // The destructor's own type parameters are universally bound by this clause,
-            // e.g. `B` in `head[B]`. The user-chosen name is used directly as a rigid, opaque
-            // type variable, valid only within this clause's body; the body must typecheck for
-            // an arbitrary such `B`.
-            if clause.type_params.bindings.len() != own_type_params.bindings.len() {
-                return Err(Error::WrongNumberOfTypeArguments {
-                    span: Some(clause.span),
-                    expected: own_type_params.bindings.len(),
-                    got: clause.type_params.bindings.len(),
-                });
-            }
-            let rigid_args = symbol_table.push_abstract_vars(
-                &clause.span,
-                &clause.type_params,
-                &own_type_params,
-            )?;
-
-            let mappings: HashMap<Name, Ty> = own_type_params
-                .names()
-                .into_iter()
-                .zip(rigid_args)
-                .collect();
-            let dtor_args = dtor_args.subst_ty(&mappings);
-            let dtor_ret_ty = dtor_ret_ty.subst_ty(&mappings);
-
-            let context_clause = clause.context_names.add_types(&dtor_args)?;
-
-            let mut new_context = context.clone();
-            new_context
-                .bindings
-                .append(&mut context_clause.bindings.clone());
-
-            clause.context = context_clause;
-            clause.body = clause
-                .body
-                .check(symbol_table, &new_context, &dtor_ret_ty.clone())?;
-
-            symbol_table.pop_abstract_vars(&clause.type_params);
-
-            new_clauses.push(clause);
+            // the body of a clause must have the return type of its destructor
+            clause.collect_constraints(&own_type_params, &dtor_params, context, state, out_type)?;
         }
 
-        if !self.clauses.is_empty() {
-            return Err(Error::UnexpectedDtorsInNew {
-                span: self.span,
-                dtors: self
-                    .clauses
-                    .iter()
-                    .map(|clause| clause.xtor.clone())
-                    .collect::<Vec<_>>()
-                    .print_to_string(None),
-            });
-        }
-        self.clauses = new_clauses;
+        check_and_order_clauses(
+            &mut self.clauses,
+            Polarity::Codata,
+            &declared_xtors,
+            self.span,
+        )?;
 
-        self.ty = Some(expected.clone());
-        Ok(self)
+        // creating the expected type for the new-block
+        let codata_type =
+            Ty::mk_instance(&codata_name, &type_params, &instantiation, Some(self.span));
+        state
+            .constraints
+            .push(VariationalConstraint::equal(expected_ty, codata_type));
+        Ok(())
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        for clause in &mut self.clauses {
+            let (own_type_params, _, _) = symbol_table.dtor_templates[&clause.xtor].clone();
+            clause.insert_inferred_types(&own_type_params, type_vars, symbol_table, world)?;
+        }
+
+        Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
     }
 }
 
@@ -188,19 +148,22 @@ impl UsedBinders for New {
 
 #[cfg(test)]
 mod test {
+    use std::vec;
+
     use printer::Print;
 
     use crate::parser::fun;
-    use crate::syntax::context::ContextBinding;
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
     use crate::test_common::*;
+    use crate::typing::inference::TypeInference;
+    use crate::typing::inference::TypeInferenceState;
+    use crate::typing::inference::VariationalConstraint;
     use crate::typing::*;
 
     #[test]
-    fn check_lpair() {
-        let mut symbol_table = symbol_table_lpair();
-        let result = New {
+    fn inference_lpair() {
+        let mut term = New {
             span: dummy_span(),
             clauses: vec![
                 Clause {
@@ -223,53 +186,44 @@ mod test {
                 },
             ],
             ty: None,
-        }
-        .check(
-            &mut symbol_table,
-            &TypingContext::default(),
-            &Ty::mk_decl("LPair", TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()])),
-        )
-        .unwrap();
-        let expected = New {
-            span: dummy_span(),
-            clauses: vec![
-                Clause {
-                    span: dummy_span(),
-                    pol: Polarity::Codata,
-                    xtor: "fst".to_owned(),
-                    type_params: TypeContext::default(),
-                    context_names: NameContext::default(),
-                    context: TypingContext::default(),
-                    body: Lit::mk(1).into(),
-                },
-                Clause {
-                    span: dummy_span(),
-                    pol: Polarity::Codata,
-                    xtor: "snd".to_owned(),
-                    type_params: TypeContext::default(),
-                    context_names: NameContext::default(),
-                    context: TypingContext::default(),
-                    body: Lit::mk(2).into(),
-                },
-            ],
-            ty: Some(Ty::mk_decl(
-                "LPair",
-                TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()]),
-            )),
         };
-        assert_eq!(result, expected)
+
+        let mut state = TypeInferenceState {
+            symbol_table: symbol_table_lpair(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let lpair_type = Some(Ty::mk_decl(
+            "LPair",
+            TypeArgs::mk(vec![Ty::mk_ty_var("0"), Ty::mk_ty_var("1")]),
+        ));
+
+        let expected = vec![
+            VariationalConstraint::equal(Ty::mk_ty_var("0"), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_ty_var("1"), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), lpair_type.clone().unwrap()),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
+        assert_eq!(result, expected);
     }
 
     #[test]
-    fn check_fun() {
+    fn inference_fun() {
         let mut ctx_names = NameContext::default();
         ctx_names.bindings.push("x".to_string());
         ctx_names.bindings.push("a".to_string());
-        let mut ctx = TypingContext::default();
-        ctx.add_var("x", Ty::mk_i64());
-        ctx.add_covar("a", Ty::mk_i64());
-        let mut symbol_table = symbol_table_fun();
-        let result = New {
+        let mut term = New {
             span: dummy_span(),
             clauses: vec![Clause {
                 span: dummy_span(),
@@ -281,47 +235,162 @@ mod test {
                 body: XVar::mk("x").into(),
             }],
             ty: None,
-        }
-        .check(
-            &mut symbol_table,
-            &TypingContext::default(),
-            &Ty::mk_decl("Fun", TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()])),
-        )
-        .unwrap();
-        let expected = New {
-            span: dummy_span(),
-            clauses: vec![Clause {
-                span: dummy_span(),
-                pol: Polarity::Codata,
-                xtor: "apply".to_owned(),
-                type_params: TypeContext::default(),
-                context_names: ctx_names,
-                context: ctx,
-                body: XVar {
-                    span: dummy_span(),
-                    var: "x".to_owned(),
-                    ty: Some(Ty::mk_i64()),
-                    chi: Some(Prd),
-                }
-                .into(),
-            }],
-            ty: Some(Ty::mk_decl(
-                "Fun",
-                TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()]),
-            )),
         };
-        assert_eq!(result, expected)
+
+        let mut state = TypeInferenceState {
+            symbol_table: symbol_table_fun(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected_codata_type = Ty::mk_decl(
+            "Fun",
+            TypeArgs::mk(vec![Ty::mk_ty_var("0"), Ty::mk_ty_var("1")]),
+        );
+
+        let expected = vec![
+            VariationalConstraint::equal(Ty::mk_ty_var("1"), Ty::mk_ty_var("0")),
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), expected_codata_type),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")));
+        assert_eq!(result, expected);
     }
 
     #[test]
-    fn check_new_fail() {
-        let mut symbol_table = symbol_table_fun();
+    /// This Test tests a Codata Type with it's own Template as a Type
+    fn inference_stream() {
+        let mut term = New {
+            span: dummy_span(),
+            clauses: vec![
+                Clause {
+                    span: dummy_span(),
+                    pol: Polarity::Codata,
+                    xtor: "head".to_owned(),
+                    type_params: TypeContext::default(),
+                    context_names: NameContext::default(),
+                    context: TypingContext::default(),
+                    body: Lit::mk(1).into(),
+                },
+                Clause {
+                    span: dummy_span(),
+                    pol: Polarity::Codata,
+                    xtor: "tail".to_owned(),
+                    type_params: TypeContext::default(),
+                    context_names: NameContext::default(),
+                    context: TypingContext::default(),
+                    body: XVar::mk("y").into(),
+                },
+            ],
+            ty: None,
+        };
+
+        let mut state = TypeInferenceState {
+            symbol_table: symbol_table_stream(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        let mut ctx = TypingContext::default();
+        // to make it a smaller test, the recursive call of the Stream is put into the variable y with the Stream[y], hence the type argument is already instantiated
+        ctx.add_var(
+            "y",
+            Ty::mk_decl("Stream", TypeArgs::mk(vec![Ty::mk_ty_var("y")])),
+        );
+
+        term.collect_constraints(&mut state, &ctx, Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected_codata_type = Ty::mk_decl("Stream", TypeArgs::mk(vec![Ty::mk_ty_var("0")]));
+
+        let expected = vec![
+            VariationalConstraint::equal(Ty::mk_ty_var("0"), Ty::mk_i64()),
+            VariationalConstraint::equal(
+                expected_codata_type.clone(),
+                Ty::mk_decl("Stream", TypeArgs::mk(vec![Ty::mk_ty_var("y")])),
+            ),
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), expected_codata_type),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected);
+        assert_eq!(term.ty, Some(Ty::mk_ty_var("x")))
+    }
+
+    #[test]
+    /// this test checks whether a data Clause in a New-Block is detected as an error. A
+    /// constructor is no destructor, so it is undefined as a clause of a New-Block.
+    fn inference_data_clause() {
+        let mut symbol_table = symbol_table_lpair();
+        symbol_table.combine(symbol_table_list());
+
+        let mut term = New {
+            span: dummy_span(),
+            clauses: vec![
+                Clause {
+                    span: dummy_span(),
+                    pol: Polarity::Codata,
+                    xtor: "fst".to_owned(),
+                    type_params: TypeContext::default(),
+                    context_names: NameContext::default(),
+                    context: TypingContext::default(),
+                    body: Lit::mk(1).into(),
+                },
+                Clause {
+                    span: dummy_span(),
+                    pol: Polarity::Codata,
+                    xtor: "Nil".to_owned(),
+                    type_params: TypeContext::default(),
+                    context_names: NameContext::default(),
+                    context: TypingContext::default(),
+                    body: Lit::mk(2).into(),
+                },
+            ],
+            ty: None,
+        };
+
+        let mut state = TypeInferenceState {
+            symbol_table: symbol_table,
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        let result =
+            term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"));
+        assert!(result.is_err_and(|f| matches!(f, Error::Undefined { .. })))
+    }
+
+    #[test]
+    /// testing, that a missing clause causes an error
+    fn inference_missing_clause() {
+        let mut state = TypeInferenceState {
+            symbol_table: symbol_table_lpair(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
         let result = New {
             span: dummy_span(),
             clauses: vec![Clause {
                 span: dummy_span(),
                 pol: Polarity::Codata,
-                xtor: "apply".to_owned(),
+                xtor: "fst".to_owned(),
                 type_params: TypeContext::default(),
                 context_names: NameContext::default(),
                 context: TypingContext::default(),
@@ -329,12 +398,43 @@ mod test {
             }],
             ty: None,
         }
-        .check(
-            &mut symbol_table,
-            &TypingContext::default(),
-            &Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
+        .collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"));
+
+        assert!(
+            result
+                .is_err_and(|e| matches!(e, Error::MissingDtorInNew { dtor, .. } if dtor == "snd"))
         );
-        assert!(result.is_err())
+    }
+
+    #[test]
+    /// this test checks that an unknown xtor returns an "undefined" error
+    fn inference_unknown_clause() {
+        // unknown type in an empty symbol table
+        let mut term = New {
+            span: dummy_span(),
+            clauses: vec![Clause {
+                span: dummy_span(),
+                pol: Polarity::Codata,
+                xtor: "fst".to_owned(),
+                type_params: TypeContext::default(),
+                context_names: NameContext::default(),
+                context: TypingContext::default(),
+                body: Lit::mk(1).into(),
+            }],
+            ty: None,
+        };
+
+        let mut state = TypeInferenceState {
+            symbol_table: Default::default(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        let result =
+            term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"));
+
+        assert!(result.is_err_and(|f| matches!(f, Error::Undefined { .. })));
     }
 
     fn example_empty() -> New {
@@ -403,117 +503,38 @@ mod test {
         );
     }
 
-    /// Builds a symbol table containing an already-instantiated codata type
-    /// `Const { run[B](x: B) : i64 }`, i.e. a codata type without its own type parameters whose
-    /// single destructor has its own universal type parameter `B`.
-    fn symbol_table_const_instance() -> SymbolTable {
-        let mut symbol_table = SymbolTable::default();
+    const ID: &str = "codata Id { applyId[F+](x: F): F }";
 
-        symbol_table.types.insert(
-            "Const".to_owned(),
-            (
-                Polarity::Codata,
-                TypeArgs::default(),
-                vec!["run".to_owned()],
-            ),
-        );
-
-        symbol_table.dtors.insert(
-            "run".to_owned(),
-            (
-                TypeParams::mk(&[("B", Polarity::Data)]),
-                TypingContext {
-                    span: None,
-                    bindings: vec![ContextBinding {
-                        var: "x".to_owned(),
-                        chi: Prd,
-                        ty: Ty::mk_decl("B", TypeArgs::default()),
-                    }],
-                },
-                Ty::mk_i64(),
-            ),
-        );
-
-        symbol_table
+    /// This function infers the types of a comatch with the declarations `ID`.
+    fn infer_new(term: &str) -> Result<New, Error> {
+        match test_util::infer_term_with_declarations(ID, term, &TypingContext::default())? {
+            Term::New(new) => Ok(new),
+            term => panic!("expected a comatch, got {term:?}"),
+        }
     }
 
     #[test]
-    fn check_universal_dtor_in_new() {
-        let mut ctx_names = NameContext::default();
-        ctx_names.bindings.push("x".to_string());
-
-        let mut symbol_table = symbol_table_const_instance();
-        let result = New {
-            span: dummy_span(),
-            clauses: vec![Clause {
-                span: dummy_span(),
-                pol: Polarity::Codata,
-                xtor: "run".to_owned(),
-                // "B" is bound by the clause itself, as in `run[B](x) => ...`
-                type_params: TypeContext {
-                    span: None,
-                    bindings: vec!["B".to_owned()],
-                },
-                context_names: ctx_names.clone(),
-                context: TypingContext::default(),
-                body: Lit::mk(1).into(),
-            }],
-            ty: None,
-        }
-        .check(
-            &mut symbol_table,
-            &TypingContext::default(),
-            &Ty::mk_decl("Const", TypeArgs::default()),
-        )
-        .unwrap();
-
-        let mut expected_clause_ctx = TypingContext::default();
-        expected_clause_ctx.add_var("x", Ty::mk_decl("B", TypeArgs::default()));
-
-        let expected = New {
-            span: dummy_span(),
-            clauses: vec![Clause {
-                span: dummy_span(),
-                pol: Polarity::Codata,
-                xtor: "run".to_owned(),
-                type_params: TypeContext {
-                    span: None,
-                    bindings: vec!["B".to_owned()],
-                },
-                context_names: ctx_names,
-                context: expected_clause_ctx,
-                body: Lit::mk(1).into(),
-            }],
-            ty: Some(Ty::mk_decl("Const", TypeArgs::default())),
-        };
-        assert_eq!(result, expected)
+    fn inference_universal_clause() {
+        let new = infer_new("new { applyId[G](x) => x }").unwrap();
+        assert_eq!(
+            new.clauses[0].context.bindings[0].ty,
+            Ty::mk_decl("G", TypeArgs::default())
+        );
+        assert_eq!(new.ty, Some(Ty::mk_decl("Id", TypeArgs::default())));
     }
 
     #[test]
-    fn check_universal_dtor_wrong_arity_in_new() {
-        // "run(x) => 1" is missing the required binder for the destructor's own type parameter `B`.
-        let mut ctx_names = NameContext::default();
-        ctx_names.bindings.push("x".to_string());
+    fn inference_universal_clause_is_rigid() {
+        let result = infer_new("new { applyId[G](x) => 5 }");
+        assert!(matches!(result, Err(Error::ConflictingTypes { .. })));
+    }
 
-        let mut symbol_table = symbol_table_const_instance();
-        let result = New {
-            span: dummy_span(),
-            clauses: vec![Clause {
-                span: dummy_span(),
-                pol: Polarity::Codata,
-                xtor: "run".to_owned(),
-                type_params: TypeContext::default(),
-                context_names: ctx_names,
-                context: TypingContext::default(),
-                body: Lit::mk(1).into(),
-            }],
-            ty: None,
-        }
-        .check(
-            &mut symbol_table,
-            &TypingContext::default(),
-            &Ty::mk_decl("Const", TypeArgs::default()),
-        );
-        assert!(result.is_err())
+    #[test]
+    fn inference_universal_clause_wrong_arity() {
+        let result = infer_new("new { applyId(x) => x }");
+        assert!(matches!(
+            result,
+            Err(Error::WrongNumberOfTypeArguments { .. })
+        ));
     }
 }

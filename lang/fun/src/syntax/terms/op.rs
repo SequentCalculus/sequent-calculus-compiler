@@ -7,6 +7,8 @@ use printer::*;
 
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::inference::{TypeInference, TypeInferenceState, VariationalConstraint};
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
 use std::{collections::HashSet, rc::Rc};
@@ -77,18 +79,34 @@ impl From<Op> for Term {
         Term::Op(value)
     }
 }
-impl Check for Op {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
-        context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        check_equality(&self.span, symbol_table, &Ty::mk_i64(), expected)?;
-        self.fst = self.fst.check(symbol_table, context, &Ty::mk_i64())?;
-        self.snd = self.snd.check(symbol_table, context, &Ty::mk_i64())?;
 
-        Ok(self)
+impl TypeInference for Op {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
+        context: &TypingContext,
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        state
+            .constraints
+            .push(VariationalConstraint::equal(expected_ty, Ty::mk_i64()));
+
+        self.fst.collect_constraints(state, context, Ty::mk_i64())?;
+        self.snd.collect_constraints(state, context, Ty::mk_i64())?;
+
+        Ok(())
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        self.fst
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+        self.snd
+            .insert_inferred_types(type_vars, symbol_table, world)
     }
 }
 
@@ -106,47 +124,41 @@ mod test {
     use crate::parser::fun;
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
-    use crate::typing::*;
+    use crate::typing::inference::{TypeInference, TypeInferenceState, VariationalConstraint};
 
     use std::rc::Rc;
 
     #[test]
-    fn check_op() {
-        let result = Op {
-            span: dummy_span(),
-            fst: Rc::new(Lit::mk(1).into()),
-            op: BinOp::Sum,
-            snd: Rc::new(Lit::mk(2).into()),
-        }
-        .check(
-            &mut SymbolTable::default(),
-            &TypingContext::default(),
-            &Ty::mk_i64(),
-        )
-        .unwrap();
-        let expected = Op {
-            span: dummy_span(),
-            fst: Rc::new(Lit::mk(1).into()),
-            op: BinOp::Sum,
-            snd: Rc::new(Lit::mk(2).into()),
-        }
-        .into();
-        assert_eq!(result, expected)
-    }
-    #[test]
-    fn check_op_fail() {
-        let result = Op {
+    fn inference_op() {
+        let mut term = Op {
             span: dummy_span(),
             fst: Rc::new(Lit::mk(2).into()),
-            op: BinOp::Sub,
-            snd: Rc::new(Lit::mk(2).into()),
-        }
-        .check(
-            &mut SymbolTable::default(),
-            &TypingContext::default(),
-            &Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
-        );
-        assert!(result.is_err())
+            op: BinOp::Sum,
+            snd: Rc::new(Lit::mk(3).into()),
+        };
+
+        let mut state = TypeInferenceState {
+            symbol_table: Default::default(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected = vec![
+            VariationalConstraint::equal(Ty::mk_ty_var("x"), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_i64(), Ty::mk_i64()),
+            VariationalConstraint::equal(Ty::mk_i64(), Ty::mk_i64()),
+        ];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected);
     }
 
     fn example_prod() -> Op {

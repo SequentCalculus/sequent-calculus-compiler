@@ -15,7 +15,9 @@ use crate::parser::util::ToMiette;
 use crate::syntax::context::TypeContext;
 use crate::syntax::declarations::Polarity;
 use crate::syntax::names::{Name, Var};
+use crate::syntax::types::Ty;
 use crate::typing::errors::Error;
+use crate::typing::inference::{FreshNames, TypeVarMapping};
 
 use std::collections::HashSet;
 
@@ -89,6 +91,47 @@ impl TypeParams {
             .collect()
     }
 
+    /// This function returns the type arguments of an instantiation (see
+    /// [`TypeParams::instantiate`]) in the order of the type parameters.
+    pub fn type_args(&self, instantiation: &TypeVarMapping) -> Vec<Ty> {
+        self.bindings
+            .iter()
+            .map(|param| instantiation[&param.name].clone())
+            .collect()
+    }
+
+    /// This function instantiates the type parameters for one use of a template. Explicitly given
+    /// type arguments are used as they are. Without type arguments, every type parameter is
+    /// replaced by a fresh type variable.
+    pub fn instantiate(
+        &self,
+        type_args: &[Ty],
+        span: SourceSpan,
+        fresh_names: &mut FreshNames,
+    ) -> Result<TypeVarMapping, Error> {
+        if type_args.len() == self.bindings.len() {
+            // if the right amount of type arguments is given they are used
+            Ok(self
+                .names()
+                .into_iter()
+                .zip(type_args.iter().cloned())
+                .collect())
+        } else if type_args.is_empty() {
+            // if no type arguments are given, they are all replaced by fresh type variables
+            Ok(self
+                .names()
+                .into_iter()
+                .map(|param| (param, fresh_names.fresh_ty_var()))
+                .collect())
+        } else {
+            Err(Error::WrongNumberOfTypeArguments {
+                span: Some(span),
+                expected: self.bindings.len(),
+                got: type_args.len(),
+            })
+        }
+    }
+
     /// This function projects this list down to a bare [`TypeContext`] (names only, discarding
     /// polarity) for use by code that only needs to check name scoping, not polarity.
     pub fn to_type_context(&self) -> TypeContext {
@@ -96,6 +139,26 @@ impl TypeParams {
             span: self.span,
             bindings: self.names(),
         }
+    }
+}
+
+/// This function checks for overlapping type parameters between two lists of type parameters. If there are overlapping type parameters, it returns a vector of the overlapping type parameter names. Otherwise, it returns None.
+pub fn check_overlapping_type_params(
+    fst_params: &[String],
+    snd_params: &[String],
+) -> Option<Vec<String>> {
+    let set_b: HashSet<&str> = snd_params.iter().map(|s| s.as_str()).collect();
+
+    let overlaps: Vec<String> = fst_params
+        .iter()
+        .filter(|p| set_b.contains(p.as_str()))
+        .cloned()
+        .collect();
+
+    if overlaps.is_empty() {
+        None
+    } else {
+        Some(overlaps)
     }
 }
 

@@ -6,16 +6,18 @@ use printer::tokens::{COLON, DEF};
 use printer::*;
 
 use crate::syntax::*;
+use crate::typing::inference::{TypeInference, TypeInferenceState};
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
-/// This struct defines top-level function definitions. A top-level function consists of a name
-/// (unique in the program), optional type parameters, a typing context defining the parameters, a return type, and the body
-/// term.
+/// This struct defines top-level function definitions. A top-level function consists of a name,
+/// optional type parameters, a typing context defining the parameters, a return type, and the body
+/// term. Several top-level functions with the same name are overloads of this name.
 ///
 /// Examples:
 /// ```text
 /// def fac(n: i64): i64 { if n == 0 { 1 } else { n * fac(n - 1) } }
-/// def id[A](x: A): A { x }
+/// def id[A+](x: A): A { x }
 /// ```
 /// The top-level function named `fac` has a single (producer) parameter of type `i64` and returns
 /// an `i64`. Its body is contained within `{...}`
@@ -38,6 +40,8 @@ pub struct Def {
 }
 
 impl Def {
+    /// This function brings the type parameters of the definition into scope as rigid types. It
+    /// returns the names it inserted, which [`Def::pop_type_param_scope`] removes again.
     fn push_type_param_scope(&self, symbol_table: &mut SymbolTable) -> Vec<Name> {
         let mut inserted = vec![];
         for param in &self.type_params.bindings {
@@ -56,6 +60,7 @@ impl Def {
         inserted
     }
 
+    /// This function removes the type parameters of a definition from scope again.
     fn pop_type_param_scope(inserted: &[Name], symbol_table: &mut SymbolTable) {
         for param in inserted {
             symbol_table.type_templates.remove(param);
@@ -63,21 +68,38 @@ impl Def {
         }
     }
 
-    /// This function checks the well-formedness of the top-level function. This consists of
-    /// checking the well-formedness of the paramater list and return type, and typechecking the
-    /// body in the context given by the parameters.
-    pub fn check(mut self, symbol_table: &mut SymbolTable) -> Result<Def, Error> {
+    /// This function checks the signature and collects the constraints for the body. The type
+    /// parameters are rigid in the signature and the body.
+    pub fn collect_constraints(&mut self, state: &mut TypeInferenceState) -> Result<(), Error> {
         self.type_params.no_dups(&self.name)?;
         self.context.no_dups(&self.name)?;
 
+        let inserted = self.push_type_param_scope(&mut state.symbol_table);
+
+        self.ret_ty
+            .check(&Some(self.span), &mut state.symbol_table)?;
+        self.context.check(&mut state.symbol_table)?;
+        self.body
+            .collect_constraints(state, &self.context, self.ret_ty.clone())?;
+
+        Self::pop_type_param_scope(&inserted, &mut state.symbol_table);
+        Ok(())
+    }
+
+    /// This function inserts the inferred types into the body.
+    pub fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
         let inserted = self.push_type_param_scope(symbol_table);
 
-        self.context.check(symbol_table)?;
-        self.ret_ty.check(&Some(self.span), symbol_table)?;
-        self.body = self.body.check(symbol_table, &self.context, &self.ret_ty)?;
+        self.body
+            .insert_inferred_types(type_vars, symbol_table, world)?;
 
         Self::pop_type_param_scope(&inserted, symbol_table);
-        Ok(self)
+        Ok(())
     }
 }
 
@@ -125,8 +147,6 @@ mod def_tests {
             types::Ty,
             util::dummy_span,
         },
-        test_common::{data_list, def_mult, def_mult_typed},
-        typing::symbol_table::{BuildSymbolTable, SymbolTable},
     };
 
     use super::Def;
@@ -200,31 +220,9 @@ mod def_tests {
     }
 
     #[test]
-    fn def_check() {
-        let mut symbol_table = SymbolTable::default();
-        def_mult().build(&mut symbol_table).unwrap();
-        data_list().build(&mut symbol_table).unwrap();
-        let result = def_mult().check(&mut symbol_table).unwrap();
-        let expected = def_mult_typed();
-        assert_eq!(result, expected)
-    }
-
-    #[test]
     fn poly_def_body_mismatch_fails() {
-        let mut symbol_table = SymbolTable::default();
-        let bad = Def {
-            span: dummy_span(),
-            name: "bad".to_string(),
-            type_params: TypeParams::mk(&[("A", Polarity::Data)]),
-            context: TypingContext {
-                span: None,
-                bindings: vec![],
-            },
-            body: Term::Lit(Lit::mk(4)),
-            ret_ty: Ty::mk_decl("A", TypeArgs::default()),
-        };
-
-        let result = bad.check(&mut symbol_table);
+        let parser = fun::ProgParser::new();
+        let result = parser.parse("def bad[A+](): A { 4 }").unwrap().check();
         assert!(result.is_err());
     }
 }

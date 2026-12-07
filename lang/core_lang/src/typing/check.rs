@@ -62,14 +62,14 @@ pub fn check_type_args(
         };
         // A type variable without a polarity (a parameter of the enclosing type declaration) has
         // none to compare, so it is accepted as well
-        if let Ty::Var(var) = arg {
-            if type_params
+        if let Ty::Var(var) = arg
+            && type_params
                 .iter()
                 .any(|param| param == var && param.polarity.is_none())
-            {
-                continue;
-            }
+        {
+            continue;
         }
+
         let got = if arg.is_codata(env.codata_decls, type_params) {
             ParamPolarity::Codata
         } else {

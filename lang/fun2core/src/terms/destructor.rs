@@ -55,6 +55,9 @@ impl Compile for fun::syntax::terms::Destructor {
                 let codata_arity = match &scrutinee_ty {
                     fun::syntax::types::Ty::Decl { type_args, .. } => type_args.args.len(),
                     fun::syntax::types::Ty::I64 { .. } => 0,
+                    fun::syntax::types::Ty::TypeVar { name, .. } => {
+                        panic!("The type variable {name} was encountered after type inference.")
+                    }
                 };
 
                 // Split off the leading type arguments (belonging to the codata type, already
@@ -111,7 +114,7 @@ mod compile_tests {
         bind, clause, cns, cocase, codata, covar, cut, dtor, dtor_sig, id, lit, mu, prd, tparam,
         tvar, ty,
     };
-    use fun::{parse_term, test_common::symbol_table_lpair, typing::check::Check};
+    use fun::{parse_term, syntax::test_util::infer_term, test_common::symbol_table_lpair};
     use std::{
         collections::{HashSet, VecDeque},
         rc::Rc,
@@ -138,14 +141,13 @@ mod compile_tests {
 
     #[test]
     fn compile_fst() {
-        let term = parse_term!("new { fst => 1, snd => 2}.fst[i64, i64]");
-        let term_typed = term
-            .check(
-                &mut symbol_table_lpair(),
-                &fun::syntax::context::TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+        let mut term = parse_term!("new { fst => 1, snd => 2}.fst[i64, i64]");
+        infer_term(
+            &mut term,
+            &mut symbol_table_lpair(),
+            &fun::syntax::context::TypingContext::default(),
+        )
+        .unwrap();
 
         let mut state = CompileState {
             used_vars: HashSet::default(),
@@ -156,8 +158,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result =
-            term_typed.compile(&mut state, core_lang::syntax::types::Ty::I64, Rc::default());
+        let result = term.compile(&mut state, core_lang::syntax::types::Ty::I64, Rc::default());
 
         let expected = mu!(
             id!("a0"),
@@ -196,14 +197,13 @@ mod compile_tests {
 
     #[test]
     fn compile_snd() {
-        let term = parse_term!("new { fst => 1, snd => 2}.snd[i64, i64]");
-        let term_typed = term
-            .check(
-                &mut symbol_table_lpair(),
-                &fun::syntax::context::TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+        let mut term = parse_term!("new { fst => 1, snd => 2}.snd[i64, i64]");
+        infer_term(
+            &mut term,
+            &mut symbol_table_lpair(),
+            &fun::syntax::context::TypingContext::default(),
+        )
+        .unwrap();
 
         let mut state = CompileState {
             used_vars: HashSet::default(),
@@ -214,7 +214,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(&mut state, ty!("int"), Rc::default());
+        let result = term.compile(&mut state, ty!("int"), Rc::default());
 
         let expected = mu!(
             id!("a0"),

@@ -73,11 +73,12 @@ impl Ty {
             Ty::I64 => Ty::I64,
             Ty::Var(param) => {
                 let (params, args) = subst;
-                if let Some(pos) = params.iter().position(|p| p == param) {
-                    if let Some(concrete_ty) = args.get(pos) {
-                        return concrete_ty.clone();
-                    }
+                if let Some(pos) = params.iter().position(|p| p == param)
+                    && let Some(concrete_ty) = args.get(pos)
+                {
+                    return concrete_ty.clone();
                 }
+
                 Ty::Var(param.clone())
             }
             Ty::Decl { name, type_args } => Ty::Decl {

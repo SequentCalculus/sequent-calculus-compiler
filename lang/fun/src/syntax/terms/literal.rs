@@ -5,7 +5,9 @@ use miette::SourceSpan;
 use printer::*;
 
 use crate::syntax::*;
-use crate::traits::*;
+use crate::traits::OptTyped;
+use crate::typing::inference::{TypeInference, TypeInferenceState, VariationalConstraint};
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
 /// This struct defines integer literals in Fun.
@@ -49,43 +51,59 @@ impl From<Lit> for Term {
     }
 }
 
-impl Check for Lit {
-    fn check(
-        self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for Lit {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         _context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        check_equality(&self.span, symbol_table, expected, &Ty::mk_i64())?;
-        Ok(self)
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        state
+            .constraints
+            .push(VariationalConstraint::equal(expected_ty, Ty::mk_i64()));
+
+        Ok(())
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        _type_vars: &TypeVarMapping,
+        _symbol_table: &mut SymbolTable,
+        _world: &World,
+    ) -> Result<(), Error> {
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod test {
     use crate::syntax::*;
-    use crate::typing::*;
+    use crate::typing::inference::{TypeInference, TypeInferenceState, VariationalConstraint};
 
     #[test]
-    fn check_lit() {
-        let result = Lit::mk(1)
-            .check(
-                &mut SymbolTable::default(),
-                &TypingContext::default(),
-                &Ty::mk_i64(),
-            )
+    fn inference_lit() {
+        let mut term = Lit::mk(15);
+
+        let mut state = TypeInferenceState {
+            symbol_table: Default::default(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &TypingContext::default(), Ty::mk_ty_var("x"))
             .unwrap();
-        let expected = Lit::mk(1);
-        assert_eq!(result, expected)
-    }
 
-    #[test]
-    fn check_lit_fail() {
-        let result = Lit::mk(1).check(
-            &mut SymbolTable::default(),
-            &TypingContext::default(),
-            &Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
-        );
-        assert!(result.is_err())
+        let expected = vec![VariationalConstraint::equal(
+            Ty::mk_ty_var("x"),
+            Ty::mk_i64(),
+        )];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected);
     }
 }

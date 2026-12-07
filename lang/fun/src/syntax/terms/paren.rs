@@ -6,6 +6,9 @@ use printer::*;
 
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::inference::TypeInference;
+use crate::typing::inference::TypeInferenceState;
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
 use std::{collections::HashSet, rc::Rc};
@@ -56,39 +59,29 @@ impl From<Paren> for Term {
     }
 }
 
-impl Check for Paren {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for Paren {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        self.inner = self.inner.check(symbol_table, context, expected)?;
-        Ok(self)
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        self.inner.collect_constraints(state, context, expected_ty)
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        self.inner
+            .insert_inferred_types(type_vars, symbol_table, world)
     }
 }
 
 impl UsedBinders for Paren {
     fn used_binders(&self, used: &mut HashSet<Var>) {
         self.inner.used_binders(used);
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use crate::syntax::*;
-    use crate::typing::*;
-
-    #[test]
-    fn check_parens() {
-        let result = Paren::mk(Lit::mk(1))
-            .check(
-                &mut SymbolTable::default(),
-                &TypingContext::default(),
-                &Ty::mk_i64(),
-            )
-            .unwrap();
-        let expected = Paren::mk(Lit::mk(1));
-        assert_eq!(result, expected)
     }
 }

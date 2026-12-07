@@ -84,8 +84,8 @@ mod compile_tests {
         bind, clause, cns, cocase, codata, covar, cut, dtor_sig, id, lit, prd, tparam, tvar, ty,
     };
     use fun::{
-        parse_term, syntax::context::TypingContext, test_common::symbol_table_lpair,
-        typing::check::Check,
+        parse_term, syntax::context::TypingContext, syntax::test_util::infer_term,
+        test_common::symbol_table_lpair,
     };
     use std::{
         collections::{HashMap, HashSet, VecDeque},
@@ -94,20 +94,13 @@ mod compile_tests {
 
     #[test]
     fn compile_lpair() {
-        let term = parse_term!("new { fst => 1, snd => 2 }");
-        let term_typed = term
-            .check(
-                &mut symbol_table_lpair(),
-                &TypingContext::default(),
-                &fun::syntax::types::Ty::mk_decl(
-                    "LPair",
-                    fun::syntax::types::TypeArgs::mk(vec![
-                        fun::syntax::types::Ty::mk_i64(),
-                        fun::syntax::types::Ty::mk_i64(),
-                    ]),
-                ),
-            )
-            .unwrap();
+        let mut term = parse_term!("new { fst => 1, snd => 2 }");
+        infer_term(
+            &mut term,
+            &mut symbol_table_lpair(),
+            &TypingContext::default(),
+        )
+        .unwrap();
 
         let lpair_declaration = codata!(
             id!("LPair"),
@@ -135,7 +128,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(
+        let result = term.compile(
             &mut state,
             ty!(id!("LPair"), vec![ty!("int"), ty!("int")]),
             Rc::new(HashMap::default()),

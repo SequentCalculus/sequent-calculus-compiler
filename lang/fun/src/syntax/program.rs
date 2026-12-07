@@ -1,9 +1,10 @@
-//! This module defines programs in Core.
+//! This module defines programs in Fun.
 
 use printer::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::syntax::*;
+use crate::typing::inference::{TypeInferenceState, solve_inference_constraints};
 use crate::typing::*;
 
 /// This struct defines a module consisting of a list of [`Declaration`]s.
@@ -13,52 +14,61 @@ pub struct Program {
 }
 
 /// This struct defines a typechecked module created from a [`Program`] by checking each contained
-/// [`Declaration`]. The checked module only contans monomorphic instances of data and codata types.
+/// [`Declaration`]. The checked module contains the data and codata types used by the program,
+/// which are still polymorphic, and the top-level functions with all types inferred and overloaded
+/// functions renamed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedProgram {
-    /// Checked data type instances
+    /// Checked data types used by the program
     pub data_types: Vec<Data>,
-    /// Checked codata type instances
+    /// Checked codata types used by the program
     pub codata_types: Vec<Codata>,
     /// Checked top-level functions
     pub defs: Vec<Def>,
 }
 
 impl Program {
-    /// This function typechecks all declarations in a module, creating a checked module with
-    /// polymorphic type instances.
+    /// This function typechecks a program by type inference. It consumes the unchecked
+    /// [`Program`] and returns a [`CheckedProgram`] with all types inferred and overloading
+    /// resolved. The checked program contains the polymorphic type templates that are used.
     pub fn check(self) -> Result<CheckedProgram, Error> {
-        let symbol_table = build_symbol_table(&self)?;
-        self.check_with_table_poly(symbol_table)
-    }
+        let mut state = TypeInferenceState::new(build_symbol_table(&self)?);
 
-    fn check_with_table_poly(self, mut symbol_table: SymbolTable) -> Result<CheckedProgram, Error> {
         let mut defs = Vec::new();
         let mut data_types = Vec::new();
         let mut codata_types = Vec::new();
-
-        // we check the well-formedness of type declarations first
         for decl in self.declarations {
             match decl {
                 Declaration::Data(data) => {
-                    data.check(&symbol_table)?;
-
+                    data.check(&state.symbol_table)?;
                     data_types.push(data);
                 }
                 Declaration::Codata(codata) => {
-                    codata.check(&symbol_table)?;
+                    codata.check(&state.symbol_table)?;
                     codata_types.push(codata);
                 }
-                Declaration::Def(def) => {
+                Declaration::Def(mut def) => {
+                    def.collect_constraints(&mut state)?;
                     defs.push(def);
                 }
             }
         }
 
-        let defs = defs
-            .into_iter()
-            .map(|def| def.check(&mut symbol_table))
-            .collect::<Result<_, Error>>()?;
+        rename_overloaded_defs(&mut defs, &state.symbol_table);
+
+        // recovering the properties from the TypeInferenceState
+        let TypeInferenceState {
+            mut symbol_table,
+            constraints,
+            choices,
+            ..
+        } = state;
+
+        let (type_vars, world) = solve_inference_constraints(constraints, &choices)?;
+
+        for def in &mut defs {
+            def.insert_inferred_types(&type_vars, &mut symbol_table, &world)?;
+        }
 
         // collect all uninstantiated type names from the symbol table, which are exactly those
         // which are actually instantiated somewhere in the term-level program
@@ -136,6 +146,20 @@ impl Program {
             }
         }
         names
+    }
+}
+
+/// This function renames all overloaded definitions to the unique names of their overloads (see
+/// [`overload_name`](symbol_table::overload_name)). The index of an overload is the position of its
+/// signature in the symbol table, which records the signatures in the order of the declarations.
+fn rename_overloaded_defs(defs: &mut [Def], symbol_table: &SymbolTable) {
+    let mut next_index: HashMap<Name, usize> = HashMap::new();
+    for def in defs {
+        if symbol_table.defs[&def.name].len() > 1 {
+            let index = next_index.entry(def.name.clone()).or_insert(0);
+            def.name = symbol_table::overload_name(&def.name, index);
+            *index += 1;
+        }
     }
 }
 

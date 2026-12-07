@@ -8,6 +8,9 @@ use printer::*;
 
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::inference::TypeInference;
+use crate::typing::inference::TypeInferenceState;
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
 use std::{collections::HashSet, rc::Rc};
@@ -68,18 +71,30 @@ impl From<Goto> for Term {
     }
 }
 
-impl Check for Goto {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for Goto {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        let cont_type = context.lookup_covar(&self.target, &self.span)?;
-        self.term = self.term.check(symbol_table, context, &cont_type)?;
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        let continuation_type = context.lookup_covar(&self.target, &self.span)?;
+        self.ty = Some(expected_ty);
 
-        self.ty = Some(expected.clone());
-        Ok(self)
+        self.term
+            .collect_constraints(state, context, continuation_type)
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        self.term
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+
+        Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
     }
 }
 
@@ -96,45 +111,41 @@ mod test {
     use crate::parser::fun;
     use crate::syntax::util::dummy_span;
     use crate::syntax::*;
-    use crate::typing::*;
+    use crate::typing::inference::TypeInference;
+    use crate::typing::inference::TypeInferenceState;
+    use crate::typing::inference::VariationalConstraint;
 
     use std::rc::Rc;
 
     #[test]
-    fn check_goto() {
+    fn inference_goto() {
         let mut ctx = TypingContext::default();
         ctx.add_covar("a", Ty::mk_i64());
-        let result = Goto {
+        let mut term = Goto {
             span: dummy_span(),
             target: "a".to_owned(),
             term: Rc::new(Lit::mk(1).into()),
             ty: None,
-        }
-        .check(&mut SymbolTable::default(), &ctx, &Ty::mk_i64())
-        .unwrap();
-        let expected = Goto {
-            span: dummy_span(),
-            target: "a".to_owned(),
-            term: Rc::new(Lit::mk(1).into()),
-            ty: Some(Ty::mk_i64()),
         };
-        assert_eq!(result, expected)
-    }
 
-    #[test]
-    fn check_goto_fail() {
-        let result = Goto {
-            span: dummy_span(),
-            target: "a".to_owned(),
-            term: Rc::new(Lit::mk(1).into()),
-            ty: None,
-        }
-        .check(
-            &mut SymbolTable::default(),
-            &TypingContext::default(),
-            &Ty::mk_i64(),
-        );
-        assert!(result.is_err())
+        let mut state = TypeInferenceState {
+            symbol_table: Default::default(),
+            fresh_names: Default::default(),
+            constraints: Default::default(),
+            choices: Default::default(),
+        };
+
+        term.collect_constraints(&mut state, &ctx, Ty::mk_ty_var("x"))
+            .unwrap();
+
+        let expected = vec![VariationalConstraint::equal(Ty::mk_i64(), Ty::mk_i64())];
+
+        let TypeInferenceState {
+            constraints: result,
+            ..
+        } = state;
+
+        assert_eq!(result, expected)
     }
 
     fn example() -> Goto {

@@ -6,7 +6,7 @@ use miette::SourceSpan;
 use printer::Print;
 
 use crate::syntax::{
-    context::{TypeContext, TypingContext},
+    context::{Chirality, TypeContext, TypingContext},
     declarations::{Codata, CtorSig, Data, Declaration, Def, DtorSig, Polarity},
     names::Name,
     program::Program,
@@ -28,9 +28,11 @@ use crate::parser::util::ToMiette;
 /// - user-declared type templates with type parameters
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SymbolTable {
-    /// Maps names of top-level [definitions][Def] to their signatures, i.e., their parameter list
-    /// and return type.
-    pub defs: HashMap<Name, (TypeParams, TypingContext, Ty)>,
+    /// Maps names of top-level [definitions][Def] to the signatures of all definitions with this
+    /// name, i.e., their type parameters, parameter lists and return types. A name with more than
+    /// one signature is overloaded, and the index of a signature is the index of the overload (see
+    /// [`overload_name`]).
+    pub defs: HashMap<Name, Vec<(TypeParams, TypingContext, Ty)>>,
     /// Maps names of monomorphic [constructors][CtorSig] (with the type arguments of the
     /// surrounding data type instance already substituted) to their own (still open) type
     /// parameters and their argument list.
@@ -62,35 +64,6 @@ pub struct SymbolTable {
 }
 
 impl SymbolTable {
-    /// This function instantiates the signature of a top-level definition with given type
-    /// arguments.
-    pub fn instantiate_def_signature(
-        &mut self,
-        span: Option<SourceSpan>,
-        name: &Name,
-        type_args: &TypeArgs,
-    ) -> Result<(TypingContext, Ty), Error> {
-        let Some((type_params, context_template, ret_ty_template)) = self.defs.get(name).cloned()
-        else {
-            return Err(Error::Undefined {
-                span,
-                name: name.clone(),
-            });
-        };
-
-        type_args.is_instance(&type_params, self)?;
-        let mappings: HashMap<Name, Ty> = type_params
-            .names()
-            .into_iter()
-            .zip(type_args.args.clone())
-            .collect();
-
-        Ok((
-            context_template.subst_ty(&mappings),
-            ret_ty_template.subst_ty(&mappings),
-        ))
-    }
-
     /// This function returns the monomorphic type of a monomorphic destructor from its name.
     pub fn lookup_ty_for_dtor(&self, span: &SourceSpan, dtor: &Name) -> Result<Ty, Error> {
         for (name, (pol, type_args, xtors)) in &self.types {
@@ -196,143 +169,45 @@ impl SymbolTable {
         })
     }
 
-    /// This function resolves a constructor invocation against an expected data type.
-    ///
-    /// It checks the well-formedness of `data_ty` (creating a monomorphic instance of the
-    /// corresponding data type template if necessary) and looks up the monomorphic constructor
-    /// signature for `ctor` instantiated with `data_ty`'s type arguments.
-    ///
-    /// Note that the returned argument context may still contain the constructor's own
-    /// (existential) type parameters, since those are not determined by `data_ty` and must be
-    /// substituted separately by the caller using the returned [TypeContext].
-    /// - `span` is the source location of the constructor invocation.
-    /// - `ctor` is the name of the constructor.
-    /// - `data_ty` is the expected (fully instantiated) data type, e.g. `List[i64]`.
-    pub fn lookup_ctor_signature(
-        &mut self,
-        span: &SourceSpan,
+    /// This function looks up the data type template a constructor belongs to. It returns the name
+    /// of the template, its type parameters and the names of all its constructors.
+    pub fn data_type_of_ctor(
+        &self,
         ctor: &Name,
-        data_ty: &Ty,
-    ) -> Result<(TypeParams, TypingContext), Error> {
-        data_ty.check(&Some(*span), self)?;
-
-        let Ty::Decl { type_args, .. } = data_ty else {
-            return Err(Error::ExpectedI64ForConstructor {
-                span: *span,
-                name: ctor.clone(),
-            });
-        };
-
-        let ctor_instance_name = ctor.clone() + &type_args.print_to_string(None);
-        self.ctors
-            .get(&ctor_instance_name)
-            .cloned()
-            .ok_or_else(|| Error::Undefined {
-                span: Some(*span),
-                name: ctor.clone(),
-            })
+        span: SourceSpan,
+    ) -> Result<(Name, TypeParams, Vec<Name>), Error> {
+        self.type_template_of_xtor(ctor, Polarity::Data, span)
     }
 
-    /// This function resolves a destructor invocation from its name and the full list of type
-    /// arguments as written at the call site.
-    ///
-    /// The type arguments syntactically appear as a single list (e.g. `x.head[i64, T]`), but they
-    /// actually consist of two logically distinct parts: the type arguments instantiating the
-    /// type parameters of the codata type the destructor belongs to (e.g. `A` in `Stream[A]`),
-    /// followed by the destructor's own (existential) type parameters (e.g. `T`). This function
-    /// splits the list according to the arity known from the codata type template, creates the
-    /// codata type instance if necessary, and fully substitutes both the codata type parameters
-    /// and the destructor's own type parameters in the argument context and return type.
-    /// - `span` is the source location of the destructor invocation.
-    /// - `dtor` is the name of the destructor.
-    /// - `all_type_args` is the full, unsplit list of type arguments as written at the call site.
-    ///
-    /// Returns the (fully instantiated) type of the scrutinee, the fully substituted argument
-    /// context, and the fully substituted return type of the destructor.
-    pub fn lookup_dtor_signature(
-        &mut self,
-        span: &SourceSpan,
+    /// This function looks up the codata type template a destructor belongs to. It returns the
+    /// name of the template, its type parameters and the names of all its destructors.
+    pub fn codata_type_of_dtor(
+        &self,
         dtor: &Name,
-        all_type_args: &TypeArgs,
-    ) -> Result<(Ty, TypingContext, Ty), Error> {
-        // Find the codata type template the destructor belongs to, together with its type
-        // parameters, in order to determine the split point in `all_type_args`.
-        let (codata_name, codata_type_params) = self
-            .type_templates
+        span: SourceSpan,
+    ) -> Result<(Name, TypeParams, Vec<Name>), Error> {
+        self.type_template_of_xtor(dtor, Polarity::Codata, span)
+    }
+
+    /// This function looks up the type template with the given polarity that declares the given
+    /// xtor. An xtor of a template with the other polarity counts as undefined, i.e., a destructor
+    /// is no constructor and vice versa.
+    fn type_template_of_xtor(
+        &self,
+        xtor: &Name,
+        polarity: Polarity,
+        span: SourceSpan,
+    ) -> Result<(Name, TypeParams, Vec<Name>), Error> {
+        self.type_templates
             .iter()
-            .find_map(|(name, (pol, type_params, xtors))| {
-                (*pol == Polarity::Codata && xtors.contains(dtor))
-                    .then(|| (name.clone(), type_params.clone()))
+            .find(|(_, (pol, _, xtors))| *pol == polarity && xtors.contains(xtor))
+            .map(|(name, (_, type_params, xtors))| {
+                (name.clone(), type_params.clone(), xtors.clone())
             })
             .ok_or_else(|| Error::Undefined {
-                span: Some(*span),
-                name: dtor.clone(),
-            })?;
-
-        // Look up the destructor's own type parameters to validate the total arity.
-        let (own_type_params, _, _) =
-            self.dtor_templates
-                .get(dtor)
-                .cloned()
-                .ok_or_else(|| Error::Undefined {
-                    span: Some(*span),
-                    name: dtor.clone(),
-                })?;
-
-        let split = codata_type_params.bindings.len();
-        if all_type_args.args.len() < split {
-            return Err(Error::WrongNumberOfTypeArguments {
-                span: all_type_args.span.to_miette(),
-                expected: split + own_type_params.bindings.len(),
-                got: all_type_args.args.len(),
-            });
-        }
-
-        // Split off the leading type arguments instantiating the codata type's own type
-        // parameters from the trailing type arguments belonging to the destructor itself.
-        let (codata_args, dtor_own_args) = all_type_args.args.split_at(split);
-        let codata_type_args = TypeArgs {
-            span: all_type_args.span,
-            args: codata_args.to_vec(),
-        };
-        let dtor_own_type_args = TypeArgs {
-            span: all_type_args.span,
-            args: dtor_own_args.to_vec(),
-        };
-
-        // Create/check the codata type instance, e.g. `Stream[i64]`, and check the scrutinee against it.
-        let scrutinee_ty = Ty::Decl {
-            span: None,
-            name: codata_name,
-            type_args: codata_type_args.clone(),
-        };
-        scrutinee_ty.check(&all_type_args.span, self)?;
-
-        // Look up the monomorphic destructor template (with the codata type parameters already
-        // substituted by `scrutinee_ty.check`) and substitute the destructor's own type
-        // parameters with `dtor_own_type_args`.
-        let dtor_instance_name = dtor.clone() + &codata_type_args.print_to_string(None);
-        let (own_type_params, args_template, cont_ty_template) = self
-            .dtors
-            .get(&dtor_instance_name)
-            .cloned()
-            .ok_or_else(|| Error::Undefined {
-                span: Some(*span),
-                name: dtor.clone(),
-            })?;
-
-        dtor_own_type_args.is_instance(&own_type_params, self)?;
-
-        let mappings: HashMap<Name, Ty> = own_type_params
-            .names()
-            .into_iter()
-            .zip(dtor_own_type_args.args.iter().cloned())
-            .collect();
-
-        let args = args_template.subst_ty(&mappings);
-        let cont_ty = cont_ty_template.subst_ty(&mappings);
-
-        Ok((scrutinee_ty, args, cont_ty))
+                span: Some(span),
+                name: xtor.clone(),
+            })
     }
 
     /// This function checks the well-formedness of all lists of type parameters in all type
@@ -350,7 +225,11 @@ impl SymbolTable {
             }
         }
 
-        for (name, (type_params, _, _)) in &self.defs {
+        for (name, (type_params, _, _)) in self
+            .defs
+            .iter()
+            .flat_map(|(name, signatures)| signatures.iter().map(move |sig| (name, sig)))
+        {
             type_params.no_dups(name)?;
             for param in &type_params.bindings {
                 if self.type_templates.contains_key(&param.name) {
@@ -448,6 +327,12 @@ pub fn build_symbol_table(module: &Program) -> Result<SymbolTable, Error> {
     Ok(symbol_table)
 }
 
+/// This function returns the unique name of an overload, i.e., the name of an overloaded
+/// definition followed by the index of its signature.
+pub fn overload_name(name: &String, index: &usize) -> String {
+    format!("{}_{}", name, index)
+}
+
 /// This trait provides a method for adding entries to a symbol table.
 pub trait BuildSymbolTable {
     /// This method adds an entry to the given symbol table.
@@ -475,22 +360,57 @@ impl BuildSymbolTable for Declaration {
 
 impl BuildSymbolTable for Def {
     fn build(&self, symbol_table: &mut SymbolTable) -> Result<(), Error> {
-        if symbol_table.defs.contains_key(&self.name) {
-            return Err(Error::DefinedMultipleTimes {
+        // a definition can be overloaded, so all signatures of a name are stored in a vec
+        let signatures = symbol_table.defs.entry(self.name.clone()).or_default();
+
+        // the signatures of the overloads of a name must be distinguishable
+        let key = overload_key(&self.type_params, &self.context, &self.ret_ty);
+        if signatures
+            .iter()
+            .any(|(type_params, context, ret_ty)| overload_key(type_params, context, ret_ty) == key)
+        {
+            return Err(Error::DuplicateOverloadSignature {
                 span: Some(self.span),
                 name: self.name.clone(),
             });
         }
-        symbol_table.defs.insert(
-            self.name.clone(),
-            (
-                self.type_params.clone(),
-                self.context.clone(),
-                self.ret_ty.clone(),
-            ),
-        );
+
+        signatures.push((
+            self.type_params.clone(),
+            self.context.clone(),
+            self.ret_ty.clone(),
+        ));
         Ok(())
     }
+}
+
+/// This function returns what overload resolution can tell about a signature: the number of type
+/// parameters, the chiralities and types of the parameters, and the return type. Two overloads
+/// with the same key can never be told apart. The key leaves out the names of the parameters and
+/// type parameters, so the type parameters are replaced by placeholders for their positions, and
+/// the polarities of the type parameters, which are only checked after the resolution.
+fn overload_key(
+    type_params: &TypeParams,
+    context: &TypingContext,
+    ret_ty: &Ty,
+) -> (usize, Vec<(Chirality, Ty)>, Ty) {
+    // type variables never occur in signatures, so they are placeholders that cannot clash
+    let positions: HashMap<Name, Ty> = type_params
+        .names()
+        .into_iter()
+        .enumerate()
+        .map(|(position, name)| (name, Ty::mk_ty_var(&position.to_string())))
+        .collect();
+    let params = context
+        .bindings
+        .iter()
+        .map(|binding| (binding.chi.clone(), binding.ty.clone().subst_ty(&positions)))
+        .collect();
+    (
+        type_params.bindings.len(),
+        params,
+        ret_ty.clone().subst_ty(&positions),
+    )
 }
 
 impl BuildSymbolTable for Data {
@@ -579,8 +499,9 @@ impl BuildSymbolTable for DtorSig {
 
 #[cfg(test)]
 mod symbol_table_tests {
-    use super::{BuildSymbolTable, SymbolTable};
+    use super::{BuildSymbolTable, SymbolTable, build_symbol_table};
     use crate::{
+        parser::fun,
         syntax::{
             context::{Chirality::Prd, ContextBinding, TypingContext},
             program::Program,
@@ -592,6 +513,7 @@ mod symbol_table_tests {
             codata_stream, data_list, def_mult, symbol_table_list, symbol_table_list_template,
             symbol_table_lpair, symbol_table_stream_template,
         },
+        typing::Error,
     };
 
     #[test]
@@ -610,7 +532,7 @@ mod symbol_table_tests {
         expected.combine(symbol_table_stream_template());
         expected.defs.insert(
             "mult".to_owned(),
-            (
+            vec![(
                 TypeParams::default(),
                 TypingContext {
                     span: None,
@@ -621,7 +543,7 @@ mod symbol_table_tests {
                     }],
                 },
                 Ty::mk_i64(),
-            ),
+            )],
         );
         assert_eq!(symbol_table, expected)
     }
@@ -649,7 +571,7 @@ mod symbol_table_tests {
         let mut expected = SymbolTable::default();
         expected.defs.insert(
             "mult".to_owned(),
-            (
+            vec![(
                 TypeParams::default(),
                 TypingContext {
                     span: None,
@@ -660,7 +582,7 @@ mod symbol_table_tests {
                     }],
                 },
                 Ty::mk_i64(),
-            ),
+            )],
         );
         assert_eq!(symbol_table, expected)
     }
@@ -699,5 +621,52 @@ mod symbol_table_tests {
     fn ctor_lookup_fail() {
         let result = SymbolTable::default().lookup_ty_for_ctor(&dummy_span(), &"Nil".to_owned());
         assert!(result.is_err())
+    }
+
+    /// This function builds the symbol table of a program.
+    fn build(program: &str) -> Result<SymbolTable, Error> {
+        build_symbol_table(&fun::ProgParser::new().parse(program).unwrap())
+    }
+
+    /// This function checks whether two definitions of `f` are rejected as duplicate overloads.
+    fn duplicate_overloads(fst: &str, snd: &str) -> bool {
+        match build(&format!("def f{fst} {{ x }}\ndef f{snd} {{ x }}")) {
+            Ok(_) => false,
+            Err(Error::DuplicateOverloadSignature { .. }) => true,
+            Err(error) => panic!("unexpected error {error:?}"),
+        }
+    }
+
+    #[test]
+    fn overloads_differing_in_parameter_names_are_duplicates() {
+        assert!(duplicate_overloads("(x: i64): i64", "(y: i64): i64"));
+    }
+
+    #[test]
+    fn overloads_differing_in_type_parameter_names_are_duplicates() {
+        assert!(duplicate_overloads("[A+](x: A): A", "[B+](x: B): B"));
+        assert!(duplicate_overloads(
+            "[A+, B+](x: A, y: B): A",
+            "[B+, A+](x: B, y: A): B"
+        ));
+    }
+
+    #[test]
+    fn overloads_differing_in_polarities_are_duplicates() {
+        assert!(duplicate_overloads("[A+](x: A): A", "[A-](x: A): A"));
+    }
+
+    #[test]
+    fn overloads_differing_in_types_are_distinct() {
+        assert!(!duplicate_overloads(
+            "[A+, B+](x: A, y: B): A",
+            "[A+, B+](x: A, y: B): B"
+        ));
+        assert!(!duplicate_overloads("[A+](x: A): A", "(x: i64): i64"));
+    }
+
+    #[test]
+    fn overloads_differing_in_number_of_type_parameters_are_distinct() {
+        assert!(!duplicate_overloads("(x: i64): i64", "[A+](x: i64): i64"));
     }
 }

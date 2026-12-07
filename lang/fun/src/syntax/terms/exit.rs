@@ -7,6 +7,9 @@ use printer::*;
 
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::inference::TypeInference;
+use crate::typing::inference::TypeInferenceState;
+use crate::typing::inference::{TypeVarMapping, World};
 use crate::typing::*;
 
 use std::{collections::HashSet, rc::Rc};
@@ -46,17 +49,28 @@ impl From<Exit> for Term {
     }
 }
 
-impl Check for Exit {
-    fn check(
-        mut self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for Exit {
+    fn collect_constraints(
+        &mut self,
+        state: &mut TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
-        self.arg = self.arg.check(symbol_table, context, &Ty::mk_i64())?;
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
+        self.ty = Some(expected_ty);
 
-        self.ty = Some(expected.clone());
-        Ok(self)
+        self.arg.collect_constraints(state, context, Ty::mk_i64())
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        self.arg
+            .insert_inferred_types(type_vars, symbol_table, world)?;
+
+        Ty::insert_inferred_annotation(&mut self.ty, self.span, type_vars, symbol_table)
     }
 }
 

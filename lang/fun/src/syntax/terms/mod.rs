@@ -38,8 +38,12 @@ use printer::Print;
 
 use crate::{
     syntax::names::Var,
-    traits::*,
-    typing::{check::Check, errors::Error, symbol_table::SymbolTable},
+    traits::{OptTyped, used_binders::UsedBinders},
+    typing::{
+        errors::Error,
+        inference::{TypeInference, TypeVarMapping, World},
+        symbol_table::SymbolTable,
+    },
 };
 
 use super::{context::TypingContext, types::Ty};
@@ -130,35 +134,64 @@ impl Print for Term {
     }
 }
 
-impl Check for Term {
-    fn check(
-        self,
-        symbol_table: &mut SymbolTable,
+impl TypeInference for Term {
+    fn collect_constraints(
+        &mut self,
+        state: &mut crate::typing::inference::TypeInferenceState,
         context: &TypingContext,
-        expected: &Ty,
-    ) -> Result<Self, Error> {
+        expected_ty: Ty,
+    ) -> Result<(), Error> {
         match self {
-            Term::XVar(var) => var.check(symbol_table, context, expected).map(Into::into),
-            Term::Lit(lit) => lit.check(symbol_table, context, expected).map(Into::into),
-            Term::Op(op) => op.check(symbol_table, context, expected).map(Into::into),
-            Term::IfC(ifc) => ifc.check(symbol_table, context, expected).map(Into::into),
-            Term::PrintI64(print) => print.check(symbol_table, context, expected).map(Into::into),
-            Term::Let(r#letxp) => r#letxp
-                .check(symbol_table, context, expected)
-                .map(Into::into),
-            Term::Call(call) => call.check(symbol_table, context, expected).map(Into::into),
-            Term::Constructor(constructor) => constructor
-                .check(symbol_table, context, expected)
-                .map(Into::into),
-            Term::Destructor(destructor) => destructor
-                .check(symbol_table, context, expected)
-                .map(Into::into),
-            Term::Case(case) => case.check(symbol_table, context, expected).map(Into::into),
-            Term::New(new) => new.check(symbol_table, context, expected).map(Into::into),
-            Term::Goto(goto) => goto.check(symbol_table, context, expected).map(Into::into),
-            Term::Label(label) => label.check(symbol_table, context, expected).map(Into::into),
-            Term::Exit(exit) => exit.check(symbol_table, context, expected).map(Into::into),
-            Term::Paren(paren) => paren.check(symbol_table, context, expected).map(Into::into),
+            Term::XVar(xvar) => xvar.collect_constraints(state, context, expected_ty),
+            Term::Lit(lit) => lit.collect_constraints(state, context, expected_ty),
+            Term::Op(op) => op.collect_constraints(state, context, expected_ty),
+            Term::IfC(if_c) => if_c.collect_constraints(state, context, expected_ty),
+            Term::PrintI64(print_i64) => print_i64.collect_constraints(state, context, expected_ty),
+            Term::Let(let_block) => let_block.collect_constraints(state, context, expected_ty),
+            Term::Call(call) => call.collect_constraints(state, context, expected_ty),
+            Term::Constructor(constructor) => {
+                constructor.collect_constraints(state, context, expected_ty)
+            }
+            Term::Destructor(destructor) => {
+                destructor.collect_constraints(state, context, expected_ty)
+            }
+            Term::Case(case) => case.collect_constraints(state, context, expected_ty),
+            Term::New(new_block) => new_block.collect_constraints(state, context, expected_ty),
+            Term::Label(label) => label.collect_constraints(state, context, expected_ty),
+            Term::Goto(goto) => goto.collect_constraints(state, context, expected_ty),
+            Term::Exit(exit) => exit.collect_constraints(state, context, expected_ty),
+            Term::Paren(paren) => paren.collect_constraints(state, context, expected_ty),
+        }
+    }
+
+    fn insert_inferred_types(
+        &mut self,
+        type_vars: &TypeVarMapping,
+        symbol_table: &mut SymbolTable,
+        world: &World,
+    ) -> Result<(), Error> {
+        match self {
+            Term::XVar(xvar) => xvar.insert_inferred_types(type_vars, symbol_table, world),
+            Term::Lit(lit) => lit.insert_inferred_types(type_vars, symbol_table, world),
+            Term::Op(op) => op.insert_inferred_types(type_vars, symbol_table, world),
+            Term::IfC(if_c) => if_c.insert_inferred_types(type_vars, symbol_table, world),
+            Term::PrintI64(print_i64) => {
+                print_i64.insert_inferred_types(type_vars, symbol_table, world)
+            }
+            Term::Let(let_block) => let_block.insert_inferred_types(type_vars, symbol_table, world),
+            Term::Call(call) => call.insert_inferred_types(type_vars, symbol_table, world),
+            Term::Constructor(constructor) => {
+                constructor.insert_inferred_types(type_vars, symbol_table, world)
+            }
+            Term::Destructor(destructor) => {
+                destructor.insert_inferred_types(type_vars, symbol_table, world)
+            }
+            Term::Case(case) => case.insert_inferred_types(type_vars, symbol_table, world),
+            Term::New(new_block) => new_block.insert_inferred_types(type_vars, symbol_table, world),
+            Term::Label(label) => label.insert_inferred_types(type_vars, symbol_table, world),
+            Term::Goto(goto) => goto.insert_inferred_types(type_vars, symbol_table, world),
+            Term::Exit(exit) => exit.insert_inferred_types(type_vars, symbol_table, world),
+            Term::Paren(paren) => paren.insert_inferred_types(type_vars, symbol_table, world),
         }
     }
 }
@@ -181,5 +214,59 @@ impl UsedBinders for Term {
             Term::Exit(exit) => exit.used_binders(used),
             Term::Paren(paren) => paren.used_binders(used),
         }
+    }
+}
+
+#[cfg(feature = "test-common")]
+pub mod test_util {
+    use crate::{
+        parser::fun,
+        syntax::{Term, TypingContext},
+        typing::{
+            Error,
+            inference::{TypeInference, TypeInferenceState, solve_inference_constraints},
+            symbol_table::{SymbolTable, build_symbol_table},
+        },
+    };
+
+    /// This function infers the types of a single term in the given context, like
+    /// [`Program::check`](crate::syntax::program::Program::check) does for a whole program.
+    pub fn infer_term(
+        term: &mut Term,
+        symbol_table: &mut SymbolTable,
+        context: &TypingContext,
+    ) -> Result<(), Error> {
+        let mut state = TypeInferenceState::new(symbol_table.clone());
+
+        let expected_ty = state.fresh_names.fresh_ty_var();
+        term.collect_constraints(&mut state, context, expected_ty)?;
+
+        let TypeInferenceState {
+            mut symbol_table,
+            constraints,
+            choices,
+            ..
+        } = state;
+
+        let (type_vars, world) = solve_inference_constraints(constraints, &choices)?;
+        term.insert_inferred_types(&type_vars, &mut symbol_table, &world)
+    }
+
+    /// This function parses a term and infers its types in the given context, with the symbol
+    /// table of the given declarations (see [`infer_term`]).
+    pub fn infer_term_with_declarations(
+        declarations: &str,
+        term: &str,
+        context: &TypingContext,
+    ) -> Result<Term, Error> {
+        let program = fun::ProgParser::new()
+            .parse(declarations)
+            .expect("the declarations should parse");
+        let mut symbol_table = build_symbol_table(&program)?;
+        let mut term = fun::TermParser::new()
+            .parse(term)
+            .expect("the term should parse");
+        infer_term(&mut term, &mut symbol_table, context)?;
+        Ok(term)
     }
 }

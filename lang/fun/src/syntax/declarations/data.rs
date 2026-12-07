@@ -5,8 +5,8 @@ use miette::SourceSpan;
 use printer::tokens::{COMMA, DATA};
 use printer::*;
 
+use crate::syntax::type_params::check_overlapping_type_params;
 use crate::syntax::*;
-use crate::typing::check::check_overlapping_type_params;
 use crate::typing::*;
 
 use std::collections::HashSet;

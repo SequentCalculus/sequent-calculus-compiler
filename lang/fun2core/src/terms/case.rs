@@ -77,8 +77,8 @@ mod compile_tests {
         var,
     };
     use fun::{
-        parse_term, syntax::context::TypingContext, test_common::symbol_table_list,
-        typing::check::Check,
+        parse_term, syntax::context::TypingContext, syntax::test_util::infer_term,
+        test_common::symbol_table_list,
     };
 
     use std::{
@@ -88,14 +88,13 @@ mod compile_tests {
 
     #[test]
     fn compile_list() {
-        let term = parse_term!("(Cons(1,Nil)).case[i64] { Nil => 0, Cons(x,xs) => x }");
-        let term_typed = term
-            .check(
-                &mut symbol_table_list(),
-                &TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
+        let mut term = parse_term!("(Cons(1,Nil)).case[i64] { Nil => 0, Cons(x,xs) => x }");
+        infer_term(
+            &mut term,
+            &mut symbol_table_list(),
+            &TypingContext::default(),
+        )
+        .unwrap();
 
         let list = data!(
             id!("List"),
@@ -122,7 +121,7 @@ mod compile_tests {
             lifted_statements: &mut VecDeque::default(),
             max_id: &mut 0,
         };
-        let result = term_typed.compile(&mut state, ty!("int"), Rc::default());
+        let result = term.compile(&mut state, ty!("int"), Rc::default());
 
         let expected = mu!(
             id!("a0"),
