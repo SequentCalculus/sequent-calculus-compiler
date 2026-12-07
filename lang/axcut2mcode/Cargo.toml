@@ -17,5 +17,7 @@ axcut = { workspace = true }
 mcode = { workspace = true }
 
 [dev-dependencies]
-axcut_macros = { workspace = true }
-printer      = { workspace = true }
+axcut_examples = { workspace = true }
+axcut_macros   = { workspace = true }
+goldenfile     = { workspace = true }
+printer        = { workspace = true }

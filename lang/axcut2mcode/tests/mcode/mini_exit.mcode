@@ -1,0 +1,12 @@
+def main[] =
+    jump l
+
+def l[] =
+    let x = 1
+    let y = 9
+    let y = x, x = y
+    jump j
+
+def j[y, x] =
+    z = add x y
+    extern exit(z)

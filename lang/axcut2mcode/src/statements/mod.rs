@@ -1,8 +1,10 @@
 //! This module contains the translation of each [AxCut](axcut) statement into [mcode](mcode). Each
 //! form has its own module implementing [`Translating`] for it.
 
+pub mod call;
 pub mod exit;
 pub mod literal;
+pub mod op;
 pub mod substitute;
 
 use axcut::syntax::Statement;
@@ -18,7 +20,8 @@ impl Translating for Statement {
             Statement::Substitute(substitute) => substitute.translate(rho, state),
             Statement::Literal(literal) => literal.translate(rho, state),
             Statement::Exit(exit) => exit.translate(rho, state),
-            Statement::Op(_) | Statement::Call(_) => todo!("step 5"),
+            Statement::Op(op) => op.translate(rho, state),
+            Statement::Call(call) => call.translate(rho, state),
             Statement::PrintI64(_) | Statement::IfC(_) => todo!("step 6"),
             Statement::Let(_) | Statement::Switch(_) => todo!("step 7"),
             Statement::Create(_) | Statement::Invoke(_) => todo!("step 8"),

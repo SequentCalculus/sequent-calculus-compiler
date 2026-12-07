@@ -193,7 +193,9 @@ name = "axcut2mcode"
 version = "0.1.0"
 dependencies = [
  "axcut",
+ "axcut_examples",
  "axcut_macros",
+ "goldenfile",
  "mcode",
  "scc-printer",
 ]

@@ -1,0 +1,11 @@
+def main[] =
+    let a = 1
+    let b = 3
+    c = sub a b
+    let d = 8
+    let e = 18446744073709551615
+    f = mul e d
+    g = add f c
+    let h = 18446744073709551610
+    i = mul h g
+    extern exit(i)
