@@ -1,6 +1,7 @@
 //! This module contains the command for generating assembly code for a file.
 
 use driver::{Driver, PrintMode};
+use optimizations::{DEFAULT_NUM_PASSES, OptMode};
 use std::path::PathBuf;
 
 use crate::utils::cli_options::Backend;
@@ -24,10 +25,13 @@ pub struct Args {
     /// and its duration in microseconds.
     #[arg(long)]
     timings: bool,
+    #[arg(long)]
+    no_opt: bool,
 }
 
 pub fn exec(cmd: Args) -> miette::Result<()> {
-    let mut drv = Driver::new();
+    let opt_mode = if cmd.no_opt { OptMode::None } else { OptMode::Normal(DEFAULT_NUM_PASSES) };
+    let mut drv = Driver::new_with_opt_mode(opt_mode);
     drv.set_split(!cmd.no_split);
     let linearized = drv.linearized(&cmd.filepath);
     let _linearized = match linearized {
