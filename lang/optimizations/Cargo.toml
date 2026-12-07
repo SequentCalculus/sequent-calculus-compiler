@@ -1,5 +1,7 @@
 [package]
 name = "optimizations"
+description = "AxCut Optimizations"
+
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,5 +13,7 @@ categories.workspace = true
 
 [dependencies]
 axcut.workspace = true
-axcut_macros.workspace = true
 replace_with = "0.1.8"
+
+[dev-dependencies]
+axcut_macros.workspace = true
