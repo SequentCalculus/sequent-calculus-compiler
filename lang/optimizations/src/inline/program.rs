@@ -232,6 +232,90 @@ mod tests {
         }
     }
 
-    //TODO: test call chain with 1 call bodies
-    //TODO: test 1 call bodies cycle
+    /// main -> a -> b -> c, where the bodies of `a` and `b` are just calls (which permute the
+    /// arguments) and `c` is the first definition with a non-call body.
+    fn chain_prog() -> Prog {
+        let main = def!(
+            id!("main"),
+            [bind!(id!("x", 1)), bind!(id!("y", 2))],
+            call!(id!("a"), [bind!(id!("x", 1)), bind!(id!("y", 2))])
+        );
+        let a = def!(
+            id!("a"),
+            [bind!(id!("p", 3)), bind!(id!("q", 4))],
+            call!(id!("b"), [bind!(id!("q", 4)), bind!(id!("p", 3))])
+        );
+        let b = def!(
+            id!("b"),
+            [bind!(id!("u", 5)), bind!(id!("v", 6))],
+            call!(id!("c"), [bind!(id!("u", 5)), bind!(id!("v", 6))])
+        );
+        let c = def!(
+            id!("c"),
+            [bind!(id!("s", 7)), bind!(id!("t", 8))],
+            sub!(id!("s", 7), id!("t", 8), id!("r", 9), exit!(id!("r", 9)))
+        );
+        assert_eq!(c.body.len(), 2);
+        prog!([main, a, b, c], [], 9)
+    }
+
+    #[test]
+    fn bfs_follows_call_chain() {
+        let x = || id!("x", 1);
+        let y = || id!("y", 2);
+        let cases: [(i32, axcut::syntax::Statement); 2] = [
+            // no budget to inline `c`, but the chain is still shortcut to a direct call of `c`
+            (1, call!(id!("c"), [bind!(y()), bind!(x())]).into()),
+            // `a` and `b` cost nothing, so the budget for one growth suffices to inline `c`
+            (2, sub!(y(), x(), id!("r", 10), exit!(id!("r", 10))).into()),
+        ];
+        for (limit, expected_body) in cases {
+            let mut prog = chain_prog();
+            inline_bfs(&mut prog, &HashSet::new(), limit);
+            let expected_main = def!(id!("main"), [bind!(x()), bind!(y())], expected_body);
+            assert_alpha_eq(&prog.defs[..1], &[expected_main]);
+        }
+    }
+
+    #[test]
+    fn bfs_terminates_on_self_cycle() {
+        let main = def!(
+            id!("main"),
+            [bind!(id!("x", 1))],
+            call!(id!("f"), [bind!(id!("x", 1))])
+        );
+        let f = def!(
+            id!("f"),
+            [bind!(id!("y", 2))],
+            call!(id!("f"), [bind!(id!("y", 2))])
+        );
+        let mut prog = prog!([main.clone(), f.clone()], [], 2);
+        inline_bfs(&mut prog, &HashSet::new(), 100);
+        assert_alpha_eq(&prog.defs, &[main, f]);
+    }
+
+    #[test]
+    fn bfs_terminates_on_cycle() {
+        // main -> f -> g -> f -> ...
+        let main = def!(
+            id!("main"),
+            [bind!(id!("x", 1))],
+            call!(id!("f"), [bind!(id!("x", 1))])
+        );
+        let f = def!(
+            id!("f"),
+            [bind!(id!("y", 2))],
+            call!(id!("g"), [bind!(id!("y", 2))])
+        );
+        let g = def!(
+            id!("g"),
+            [bind!(id!("z", 3))],
+            call!(id!("f"), [bind!(id!("z", 3))])
+        );
+        let mut prog = prog!([main.clone(), f.clone(), g.clone()], [], 3);
+        inline_bfs(&mut prog, &HashSet::new(), 100);
+        // the chain is followed until it closes the cycle (main -> f -> g), then the body of `g`
+        // is inlined once, which leaves main calling `f` without inlining any further
+        assert_alpha_eq(&prog.defs, &[main, f, g]);
+    }
 }

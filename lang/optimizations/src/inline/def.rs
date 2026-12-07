@@ -28,17 +28,17 @@ pub fn inline_bfs(
             Statement::Call(call) => {
                 let mut callee_info;
                 let mut callee;
-                let mut visited: HashSet<ID> = HashSet::new();
+                let mut visited: HashSet<Identifier> = HashSet::new();
                 let mut cycle = false;
                 // Special case: A circular chain of calls, which would never decrease the budget
                 loop {
-                    visited.insert(call.label.id);
+                    visited.insert(call.label.clone());
                     callee_info = def_map.get(&call.label).unwrap();
                     callee = defs[callee_info.index].clone();
                     let Statement::Call(chain_call) = &callee.body else {
                         break;
                     };
-                    if visited.contains(&chain_call.label.id) {
+                    if visited.contains(&chain_call.label) {
                         cycle = true;
                         break;
                     }
