@@ -88,6 +88,14 @@ mod tests {
         let mut prog = prog!([main, a, b, twice.clone()]);
 
         let usages = function_usages(&prog);
+        let expected_usages = HashMap::from([
+            (id!("main"), Usage::Multiple),
+            (id!("a"), Usage::Once),
+            (id!("b"), Usage::Once),
+            (id!("twice"), Usage::Multiple),
+        ]);
+        assert_eq!(usages, expected_usages);
+
         inline_used_once(&mut prog, usages);
 
         let expected_main = def!(
@@ -99,7 +107,8 @@ mod tests {
                 call!(id!("twice"), [bind!(id!("x", 1))])
             )
         );
-        assert_eq!(prog, prog!([expected_main, twice]));
+        let expected_prog = prog!([expected_main, twice]);
+        assert_eq!(prog, expected_prog);
     }
 
     fn branching_prog() -> Prog {
@@ -112,27 +121,37 @@ mod tests {
                 call!(id!("r"), [bind!(id!("x", 1))])
             )
         );
+        assert_eq!(main.body.len(), 3);
+
         let l = def!(
             id!("l"),
             [bind!(id!("x", 2))],
             lit!(1, id!("y", 6), call!(id!("l2"), [bind!(id!("x", 2))]))
         );
+        assert_eq!(l.body.len(), 2);
+
         let l2 = def!(
             id!("l2"),
             [bind!(id!("x", 3))],
             lit!(2, id!("z", 7), exit!(id!("z", 7)))
         );
+        assert_eq!(l2.body.len(), 2);
+
         let r = def!(
             id!("r"),
             [bind!(id!("x", 4))],
             lit!(3, id!("y", 8), call!(id!("r2"), [bind!(id!("x", 4))]))
         );
+        assert_eq!(r.body.len(), 2);
+
         let r2 = def!(
             id!("r2"),
             [bind!(id!("x", 5))],
             lit!(4, id!("z", 9), exit!(id!("z", 9)))
         );
-        prog!([main, l, l2, r, r2])
+        assert_eq!(r2.body.len(), 2);
+
+        prog!([main, l, l2, r, r2], [], 9)
     }
 
     #[test]
@@ -177,7 +196,7 @@ mod tests {
             [bind!(id!("n", 1))],
             call!(id!("f"), [bind!(id!("n", 1))])
         );
-        // f(n) = if n == 0 then exit n else f(n - 1)
+
         let f = def!(
             id!("f"),
             [bind!(id!("n", 2))],
@@ -212,4 +231,7 @@ mod tests {
             assert_eq!(prog.defs[0].body.len(), expected_len, "limit {limit}");
         }
     }
+
+    //TODO: test call chain with 1 call bodies
+    //TODO: test 1 call bodies cycle
 }

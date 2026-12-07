@@ -21,7 +21,7 @@ pub fn inline_bfs(
     let mut queue = VecDeque::new();
     queue.push_back((&mut def.body, allowed_growth));
     while let Some((stmt, allowed_growth)) = queue.pop_front() {
-        if allowed_growth.get() <= 0 {
+        if allowed_growth.get() < 0 {
             continue;
         }
         match stmt {

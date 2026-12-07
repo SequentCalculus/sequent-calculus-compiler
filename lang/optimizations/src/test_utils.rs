@@ -22,10 +22,10 @@ pub fn alpha_normalize(defs: &[Def]) -> Vec<Def> {
         label.id = *labels.entry(label.clone()).or_insert(next);
     };
 
+    let mut max_id = 0;
     defs.iter()
         .cloned()
         .map(|mut def| {
-            let mut max_id = 0;
             let mut renaming = HashMap::new();
             for var in def.context.iter_vars_mut() {
                 let fresh = fresh_identifier(&mut max_id, &var.name);
@@ -61,4 +61,37 @@ fn normalize_label_calls(stmt: &mut Statement, f: &mut impl FnMut(&mut Identifie
         }
         Statement::Invoke(_) | Statement::Exit(_) | Statement::Unreachable(_) => {}
     }
+}
+
+use axcut_macros::{bind, call, def, exit, id, ife, lit};
+
+#[test]
+fn normalize_sanity_check() {
+    let main = def!(
+        id!("main", 0),
+        [bind!(id!("x", 1))],
+        ife!(
+            id!("x", 1),
+            lit!(1, id!("y", 6), call!(id!("l", 0), [bind!(id!("x", 1))])),
+            exit!(id!("x", 1))
+        )
+    );
+
+    let l = def!(id!("l", 0), [bind!(id!("z", 2))], exit!(id!("z", 2)));
+
+    let normalized_main = def!(
+        id!("main", 1),
+        [bind!(id!("x", 1))],
+        ife!(
+            id!("x", 1),
+            lit!(1, id!("y", 2), call!(id!("l", 2), [bind!(id!("x", 1))])),
+            exit!(id!("x", 1))
+        )
+    );
+
+    let normalized_l = def!(id!("l", 2), [bind!(id!("z", 3))], exit!(id!("z", 3)));
+
+    let defs = [main, l];
+    let normalized_defs = [normalized_main, normalized_l];
+    assert_eq!(alpha_normalize(&defs), normalized_defs);
 }
