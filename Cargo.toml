@@ -13,6 +13,7 @@ members = [
     "lang/driver",
     "lang/fun",
     "lang/fun2core",
+    "lang/mcode",
     "lang/printer",
     "lang/macros/utils",
     "lang/macros/core",
@@ -58,6 +59,7 @@ core2axcut     = { version = "0.1.0", path = "./lang/core2axcut" }
 driver         = { version = "0.1.0", path = "./lang/driver" }
 fun            = { version = "0.1.0", path = "./lang/fun" }
 fun2core       = { version = "0.1.0", path = "./lang/fun2core" }
+mcode          = { version = "0.1.0", path = "./lang/mcode" }
 printer        = { version = "0.1.0", path = "./lang/printer", package = "scc-printer" }
 optimizations = { version = "0.1.0", path = "./lang/optimizations" }
 # Workspace members which are dev-dependencies
