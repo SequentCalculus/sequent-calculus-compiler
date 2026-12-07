@@ -1,5 +1,7 @@
 //! This module defines the statements of mcode.
 
+use std::collections::BTreeSet;
+
 use printer::tokens::EQ;
 use printer::{Alloc, Builder, DocAllocator, Print, PrintCfg, theme::ThemeExt};
 
@@ -101,6 +103,127 @@ pub enum Statement {
     },
     /// Undefined behavior, written `undefined`.
     Undefined,
+}
+
+impl Statement {
+    /// This function computes the free variables of the statement. Binding instructions remove
+    /// their targets from the free variables of the remaining statement. Since `jump`, `switch`,
+    /// and `extern` keep all variables, they need the parameters of their target labels, i.e.,
+    /// the free variables of the target bodies. An `extern` clause binds its own parameters
+    /// before it continues at its label. An `invoke` only needs its callee and arguments.
+    /// - `label_parameters` returns the parameters of a label.
+    pub fn free_variables<F>(&self, label_parameters: &F) -> BTreeSet<Variable>
+    where
+        F: Fn(&Label) -> Vec<Variable>,
+    {
+        match self {
+            Statement::Operation {
+                target,
+                left,
+                right,
+                next,
+                ..
+            } => free_after(next, &[target], &[left, right], label_parameters),
+            Statement::Fetch {
+                target,
+                constant,
+                index,
+                next,
+            } => free_after(next, &[target], &[constant, index], label_parameters),
+            Statement::New { target, size, next } => {
+                free_after(next, &[target], &[size], label_parameters)
+            }
+            Statement::Get {
+                target,
+                reference,
+                index,
+                next,
+            } => free_after(next, &[target], &[reference, index], label_parameters),
+            Statement::Set {
+                reference,
+                index,
+                value,
+                next,
+            } => free_after(next, &[], &[reference, index, value], label_parameters),
+            Statement::Delete {
+                reference,
+                size,
+                next,
+            } => free_after(next, &[], &[reference, size], label_parameters),
+            Statement::Check {
+                target,
+                reference,
+                next,
+            } => free_after(next, &[target], &[reference], label_parameters),
+            Statement::Let { bindings, next } => {
+                let targets: Vec<&Variable> = bindings.iter().map(|(target, _)| target).collect();
+                let values: Vec<&Expression> = bindings.iter().map(|(_, value)| value).collect();
+                free_after(next, &targets, &values, label_parameters)
+            }
+            Statement::Jump { target } => label_parameters(target).into_iter().collect(),
+            Statement::Switch { scrutinee, targets } => {
+                let mut free = variables_of(&[scrutinee]);
+                for target in targets {
+                    free.extend(label_parameters(target));
+                }
+                free
+            }
+            Statement::Invoke { callee, arguments } => {
+                let mut free = variables_of(&[callee]);
+                free.extend(variables_of(&arguments.iter().collect::<Vec<_>>()));
+                free
+            }
+            Statement::Extern {
+                arguments, clauses, ..
+            } => {
+                let mut free = variables_of(&arguments.iter().collect::<Vec<_>>());
+                for clause in clauses {
+                    free.extend(
+                        label_parameters(&clause.target)
+                            .into_iter()
+                            .filter(|variable| !clause.parameters.contains(variable)),
+                    );
+                }
+                free
+            }
+            Statement::Undefined => BTreeSet::new(),
+        }
+    }
+}
+
+/// This function computes the free variables of a binding instruction, i.e., the free variables
+/// of the remaining statement without the bound variables, together with the variables used by
+/// the instruction.
+/// - `next` is the remaining statement.
+/// - `bound` are the variables bound by the instruction.
+/// - `used` are the operands of the instruction.
+/// - `label_parameters` returns the parameters of a label.
+fn free_after<F>(
+    next: &Statement,
+    bound: &[&Variable],
+    used: &[&Expression],
+    label_parameters: &F,
+) -> BTreeSet<Variable>
+where
+    F: Fn(&Label) -> Vec<Variable>,
+{
+    let mut free = next.free_variables(label_parameters);
+    for variable in bound {
+        free.remove(*variable);
+    }
+    // the operands are evaluated before the targets are bound, so they are added afterwards
+    free.extend(variables_of(used));
+    free
+}
+
+/// This function collects the variables among the given expressions.
+/// - `expressions` are the expressions.
+fn variables_of(expressions: &[&Expression]) -> BTreeSet<Variable> {
+    expressions
+        .iter()
+        .filter_map(|expression| expression.as_variable())
+        .cloned()
+        .collect()
 }
 
 impl Print for ExternClause {
@@ -298,4 +421,61 @@ fn instruction<'a>(
         .fold(alloc.keyword(keyword), |doc, &operand| {
             doc.append(alloc.space()).append(operand.print(cfg, alloc))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::syntax::Value;
+
+    /// This function builds a variable.
+    fn var(name: &str) -> Variable {
+        Variable(name.to_string())
+    }
+
+    /// This test computes the free variables of
+    /// ```text
+    /// x = add a 1
+    /// let y = x, z = y
+    /// extern input(y, (w) -> more, () -> done)
+    /// ```
+    /// where `more` has the parameters `w, z, c` and `done` has the parameter `z`. The `x` bound
+    /// by `add` is not free, but the `y` on the right-hand side of the simultaneous `let` refers
+    /// to the outer `y`. The clause `(w) -> more` binds `w`, and `z` is bound by the `let`, so
+    /// only `c` of the label parameters remains.
+    #[test]
+    fn free_variables_of_bindings_and_clauses() {
+        let statement = Statement::Operation {
+            target: var("x"),
+            operator: Operator::Add,
+            left: var("a").into(),
+            right: Value::Word(1).into(),
+            next: Box::new(Statement::Let {
+                bindings: vec![(var("y"), var("x").into()), (var("z"), var("y").into())],
+                next: Box::new(Statement::Extern {
+                    name: "input".to_string(),
+                    arguments: vec![var("y").into()],
+                    clauses: vec![
+                        ExternClause {
+                            parameters: vec![var("w")],
+                            target: Label("more".to_string()),
+                        },
+                        ExternClause {
+                            parameters: vec![],
+                            target: Label("done".to_string()),
+                        },
+                    ],
+                }),
+            }),
+        };
+        let label_parameters = |label: &Label| match label.0.as_str() {
+            "more" => vec![var("w"), var("z"), var("c")],
+            _ => vec![var("z")],
+        };
+
+        let expected: BTreeSet<Variable> = [var("a"), var("y"), var("c")].into();
+        assert_eq!(statement.free_variables(&label_parameters), expected);
+    }
 }

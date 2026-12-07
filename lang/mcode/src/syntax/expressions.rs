@@ -29,6 +29,16 @@ pub enum Expression {
     Value(Value),
 }
 
+impl Expression {
+    /// This function returns the variable of the expression, if it is one.
+    pub fn as_variable(&self) -> Option<&Variable> {
+        match self {
+            Expression::Variable(variable) => Some(variable),
+            Expression::Value(_) => None,
+        }
+    }
+}
+
 impl From<Variable> for Expression {
     fn from(variable: Variable) -> Expression {
         Expression::Variable(variable)

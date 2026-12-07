@@ -53,3 +53,49 @@ impl Print for ConstantName {
         alloc.text(self.0.as_str())
     }
 }
+
+/// The keywords of mcode. They cannot be used as names.
+pub const KEYWORDS: [&str; 28] = [
+    "def",
+    "fun",
+    "val",
+    "let",
+    "jump",
+    "switch",
+    "invoke",
+    "extern",
+    "undefined",
+    "fetch",
+    "new",
+    "get",
+    "set",
+    "delete",
+    "check",
+    "null",
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "mod",
+    "and",
+    "xor",
+    "equ",
+    "sma",
+    "gre",
+    // `slt` and `sgt` are internal extensions of the Rust parser of mcode
+    "slt",
+    "sgt",
+];
+
+/// This function checks whether a string is a valid name in mcode, i.e., whether it has the form
+/// `[A-Za-z_][A-Za-z0-9_]*` and is not a keyword.
+/// - `name` is the string to check.
+pub fn is_valid_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    let valid_start = characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_');
+    valid_start
+        && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+        && !KEYWORDS.contains(&name)
+}

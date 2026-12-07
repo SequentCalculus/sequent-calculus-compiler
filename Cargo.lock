@@ -804,6 +804,7 @@ name = "mcode"
 version = "0.1.0"
 dependencies = [
  "scc-printer",
+ "thiserror",
 ]
 
 [[package]]
