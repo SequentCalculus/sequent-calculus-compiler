@@ -9,6 +9,8 @@ pub mod names;
 pub mod program;
 pub mod statements;
 
+mod printing;
+
 pub use expressions::{Expression, Operator, Value};
 pub use names::{ConstantName, FunctionName, Label, Variable};
 pub use program::{Def, Fun, Program, Val};

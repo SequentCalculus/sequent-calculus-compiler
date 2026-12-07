@@ -3,6 +3,8 @@
 //! categories cannot be confused. A valid name has the form `[A-Za-z_][A-Za-z0-9_]*` and is not a
 //! keyword.
 
+use printer::{Alloc, Builder, DocAllocator, Print, PrintCfg};
+
 /// This struct defines the name of a variable. Variables hold values at run time. They are bound
 /// by operations, `fetch`, `new`, `get`, `check`, `let`, the parameters of the first label,
 /// function parameters, and the parameters of `extern` clauses.
@@ -23,3 +25,31 @@ pub struct FunctionName(pub String);
 /// names are values, so they can be stored and read with `fetch`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ConstantName(pub String);
+
+impl Print for Variable {
+    /// This implementation prints the name of the variable.
+    fn print<'a>(&'a self, _cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        alloc.text(self.0.as_str())
+    }
+}
+
+impl Print for Label {
+    /// This implementation prints the name of the label.
+    fn print<'a>(&'a self, _cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        alloc.text(self.0.as_str())
+    }
+}
+
+impl Print for FunctionName {
+    /// This implementation prints the name of the function.
+    fn print<'a>(&'a self, _cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        alloc.text(self.0.as_str())
+    }
+}
+
+impl Print for ConstantName {
+    /// This implementation prints the name of the constant block.
+    fn print<'a>(&'a self, _cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        alloc.text(self.0.as_str())
+    }
+}

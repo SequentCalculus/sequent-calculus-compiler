@@ -1,5 +1,7 @@
 //! This module defines the values, expressions, and operators of mcode.
 
+use printer::{Alloc, Builder, DocAllocator, Print, PrintCfg, theme::ThemeExt};
+
 use super::names::{ConstantName, FunctionName, Variable};
 
 /// This enum defines the values that can be written in mcode programs.
@@ -63,4 +65,52 @@ pub enum Operator {
     Sma,
     /// Unsigned greater-than, written `gre`.
     Gre,
+}
+
+impl Operator {
+    /// This function returns the keyword with which the operator is written.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Operator::Add => "add",
+            Operator::Sub => "sub",
+            Operator::Mul => "mul",
+            Operator::Div => "div",
+            Operator::Mod => "mod",
+            Operator::And => "and",
+            Operator::Xor => "xor",
+            Operator::Equ => "equ",
+            Operator::Sma => "sma",
+            Operator::Gre => "gre",
+        }
+    }
+}
+
+impl Print for Value {
+    /// This implementation prints words in decimal and all other values by their name or keyword.
+    fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        match self {
+            Value::Word(word) => alloc.text(word.to_string()),
+            Value::Function(name) => name.print(cfg, alloc),
+            Value::Constant(name) => name.print(cfg, alloc),
+            Value::Null => alloc.keyword("null"),
+            Value::Undefined => alloc.keyword("undefined"),
+        }
+    }
+}
+
+impl Print for Expression {
+    /// This implementation prints the variable or value of the expression.
+    fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        match self {
+            Expression::Variable(variable) => variable.print(cfg, alloc),
+            Expression::Value(value) => value.print(cfg, alloc),
+        }
+    }
+}
+
+impl Print for Operator {
+    /// This implementation prints the keyword of the operator.
+    fn print<'a>(&'a self, _cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        alloc.keyword(self.keyword())
+    }
 }
