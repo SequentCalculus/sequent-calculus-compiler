@@ -1,0 +1,21 @@
+[package]
+name        = "axcut2mcode"
+description = "Translating AxCut to mcode"
+
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+authors.workspace      = true
+license.workspace      = true
+homepage.workspace     = true
+repository.workspace   = true
+categories.workspace   = true
+
+[dependencies]
+# Workspace members
+axcut = { workspace = true }
+mcode = { workspace = true }
+
+[dev-dependencies]
+axcut_macros = { workspace = true }
+printer      = { workspace = true }

@@ -1,0 +1,28 @@
+//! This module contains the translation of each [AxCut](axcut) statement into [mcode](mcode). Each
+//! form has its own module implementing [`Translating`] for it.
+
+pub mod exit;
+pub mod literal;
+pub mod substitute;
+
+use axcut::syntax::Statement;
+
+use crate::renaming::Renaming;
+use crate::translating::{Translating, TranslatingState};
+
+impl Translating for Statement {
+    type Target = mcode::syntax::Statement;
+
+    fn translate(&self, rho: Renaming, state: &mut TranslatingState) -> Self::Target {
+        match self {
+            Statement::Substitute(substitute) => substitute.translate(rho, state),
+            Statement::Literal(literal) => literal.translate(rho, state),
+            Statement::Exit(exit) => exit.translate(rho, state),
+            Statement::Op(_) | Statement::Call(_) => todo!("step 5"),
+            Statement::PrintI64(_) | Statement::IfC(_) => todo!("step 6"),
+            Statement::Let(_) | Statement::Switch(_) => todo!("step 7"),
+            Statement::Create(_) | Statement::Invoke(_) => todo!("step 8"),
+            Statement::Unreachable(_) => todo!("step 9"),
+        }
+    }
+}

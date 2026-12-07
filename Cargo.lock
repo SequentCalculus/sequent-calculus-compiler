@@ -189,6 +189,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "axcut2mcode"
+version = "0.1.0"
+dependencies = [
+ "axcut",
+ "axcut_macros",
+ "mcode",
+ "scc-printer",
+]
+
+[[package]]
 name = "axcut2rv64"
 version = "0.1.0"
 dependencies = [

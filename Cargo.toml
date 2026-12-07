@@ -6,6 +6,7 @@ members = [
     "lang/axcut_examples",
     "lang/axcut2aarch64",
     "lang/axcut2backend",
+    "lang/axcut2mcode",
     "lang/axcut2rv64",
     "lang/axcut2x86_64",
     "lang/core_lang",
@@ -52,6 +53,7 @@ biodivine-lib-bdd = { version = "0.6.3" }
 axcut          = { version = "0.1.0", path = "./lang/axcut" }
 axcut2aarch64  = { version = "0.1.0", path = "./lang/axcut2aarch64" }
 axcut2backend  = { version = "0.1.0", path = "./lang/axcut2backend" }
+axcut2mcode    = { version = "0.1.0", path = "./lang/axcut2mcode" }
 axcut2rv64     = { version = "0.1.0", path = "./lang/axcut2rv64" }
 axcut2x86_64   = { version = "0.1.0", path = "./lang/axcut2x86_64" }
 core_lang      = { version = "0.1.0", path = "./lang/core_lang", package = "scc-core-lang" }
