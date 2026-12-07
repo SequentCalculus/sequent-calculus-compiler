@@ -151,33 +151,7 @@ impl<'a> PatternSignature<'a> {
             Chirality::Cns
         };
 
-        let type_name = match &xtor.ty {
-            Ty::I64 => {
-                return Err(PatternError::XtorRequiresDeclaredType {
-                    found: xtor.ty.clone(),
-                });
-            }
-            Ty::Decl(d) => d,
-        };
-
-        match chi {
-            Chirality::Prd => match self.find_constructor(type_name, &xtor.name) {
-                Some(s) => Ok(&s.args),
-                None => Err(PatternError::XtorSignatureNotFound {
-                    ty: xtor.ty.clone(),
-                    chi: chi.clone(),
-                    name: xtor.name.clone(),
-                }),
-            },
-            Chirality::Cns => match self.find_destructor(type_name, &xtor.name) {
-                Some(s) => Ok(&s.args),
-                None => Err(PatternError::XtorSignatureNotFound {
-                    ty: xtor.ty.clone(),
-                    chi: chi.clone(),
-                    name: xtor.name.clone(),
-                }),
-            },
-        }
+        self.xtor_context_by_name(&xtor.ty, &chi, &xtor.name)
     }
 
     /// Returns the required flat branch names in declaration order.
@@ -233,6 +207,40 @@ impl<'a> PatternSignature<'a> {
                         found: match_ty.clone(),
                     }),
                 },
+            },
+        }
+    }
+
+    /// Resolves an xtor's declared argument context by type, chirality and name.
+    pub(crate) fn xtor_context_by_name(
+        &self,
+        ty: &Ty,
+        chi: &Chirality,
+        name: &Identifier,
+    ) -> Result<&TypingContext, PatternError> {
+        let type_name = match ty {
+            Ty::I64 => {
+                return Err(PatternError::XtorRequiresDeclaredType { found: ty.clone() });
+            }
+            Ty::Decl(d) => d,
+        };
+
+        match chi {
+            Chirality::Prd => match self.find_constructor(type_name, name) {
+                Some(s) => Ok(&s.args),
+                None => Err(PatternError::XtorSignatureNotFound {
+                    ty: ty.clone(),
+                    chi: chi.clone(),
+                    name: name.clone(),
+                }),
+            },
+            Chirality::Cns => match self.find_destructor(type_name, name) {
+                Some(s) => Ok(&s.args),
+                None => Err(PatternError::XtorSignatureNotFound {
+                    ty: ty.clone(),
+                    chi: chi.clone(),
+                    name: name.clone(),
+                }),
             },
         }
     }
