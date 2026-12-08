@@ -77,8 +77,8 @@ pub enum Term<C: Chi> {
     Xtor(Xtor<C>),
     /// Pattern match or Copattern match
     XCase(XCase<C, Statement>),
-    // TODO Nested Pattern match or Nested Copattern match
-    // NestedXCase(NestedXCase<C>),
+    /// Nested Pattern match or Nested Copattern match before pattern compilation
+    NestedXCase(NestedXCase<C>),
 }
 
 impl<C: Chi> Typed for Term<C> {
@@ -90,6 +90,7 @@ impl<C: Chi> Typed for Term<C> {
             Term::Mu(mu) => mu.get_type(),
             Term::Xtor(xtor) => xtor.get_type(),
             Term::XCase(xcase) => xcase.get_type(),
+            Term::NestedXCase(xcase) => xcase.get_type(),
         }
     }
 }
@@ -103,6 +104,7 @@ impl<C: Chi> Print for Term<C> {
             Term::Mu(mu) => mu.print(cfg, alloc),
             Term::Xtor(xtor) => xtor.print(cfg, alloc),
             Term::XCase(xcase) => xcase.print(cfg, alloc),
+            Term::NestedXCase(xcase) => xcase.print(cfg, alloc),
         }
     }
 }
@@ -115,7 +117,7 @@ impl IsValue for Term<Prd> {
             match self {
                 Term::Op(_) | Term::Mu(_) => false,
                 Term::Xtor(xtor) => xtor.args.is_co_value(codata_types),
-                Term::XVar(_) | Term::Literal(_) | Term::XCase(_) => true,
+                Term::XVar(_) | Term::Literal(_) | Term::XCase(_) | Term::NestedXCase(_) => true,
             }
         }
     }
@@ -128,7 +130,7 @@ impl IsCovalue for Term<Cns> {
             match self {
                 Term::Mu(_) => false,
                 Term::Xtor(xtor) => xtor.args.is_co_value(codata_types),
-                Term::XVar(_) | Term::XCase(_) => true,
+                Term::XVar(_) | Term::XCase(_) | Term::NestedXCase(_) => true,
                 Term::Literal(_) | Term::Op(_) => panic!("cannot happen"),
             }
         }
@@ -149,6 +151,7 @@ impl Subst for Term<Prd> {
             Term::Mu(mu) => mu.subst_sim(prod_subst, cons_subst).into(),
             Term::Xtor(xtor) => xtor.subst_sim(prod_subst, cons_subst).into(),
             Term::XCase(xcase) => xcase.subst_sim(prod_subst, cons_subst).into(),
+            Term::NestedXCase(xcase) => xcase.subst_sim(prod_subst, cons_subst).into(),
         }
     }
 }
@@ -165,6 +168,7 @@ impl Subst for Term<Cns> {
             Term::Mu(mu) => mu.subst_sim(prod_subst, cons_subst).into(),
             Term::Xtor(xtor) => xtor.subst_sim(prod_subst, cons_subst).into(),
             Term::XCase(xcase) => xcase.subst_sim(prod_subst, cons_subst).into(),
+            Term::NestedXCase(xcase) => xcase.subst_sim(prod_subst, cons_subst).into(),
         }
     }
 }
@@ -178,6 +182,7 @@ impl<C: Chi> TypedFreeVars for Term<C> {
             Term::Mu(mu) => mu.typed_free_vars(vars),
             Term::Xtor(xtor) => xtor.typed_free_vars(vars),
             Term::XCase(xcase) => xcase.typed_free_vars(vars),
+            Term::NestedXCase(xcase) => xcase.typed_free_vars(vars),
         }
     }
 }
@@ -189,6 +194,7 @@ impl<C: Chi> Uniquify for Term<C> {
             Term::Mu(mu) => mu.uniquify(max_id).into(),
             Term::Xtor(xtor) => xtor.uniquify(max_id).into(),
             Term::XCase(xcase) => xcase.uniquify(max_id).into(),
+            Term::NestedXCase(xcase) => xcase.uniquify(max_id).into(),
             _ => self,
         }
     }
@@ -204,6 +210,7 @@ impl Focusing for Term<Prd> {
             Term::Mu(mu) => mu.focus(max_id).into(),
             Term::Xtor(xtor) => xtor.focus(max_id),
             Term::XCase(xcase) => xcase.focus(max_id).into(),
+            Term::NestedXCase(_) => panic!("Nested matches must be compiled before focusing"),
         }
     }
 }
@@ -216,6 +223,7 @@ impl Focusing for Term<Cns> {
             Term::Mu(mu) => mu.focus(max_id).into(),
             Term::Xtor(xtor) => xtor.focus(max_id),
             Term::XCase(xcase) => xcase.focus(max_id).into(),
+            Term::NestedXCase(_) => panic!("Nested matches must be compiled before focusing"),
         }
     }
 }
@@ -229,6 +237,7 @@ impl Bind for Term<Prd> {
             Term::Mu(mu) => mu.bind(k, max_id),
             Term::Xtor(xtor) => xtor.bind(k, max_id),
             Term::XCase(xcase) => xcase.bind(k, max_id),
+            Term::NestedXCase(_) => panic!("Nested matches must be compiled before focusing"),
         }
     }
 }
@@ -240,6 +249,7 @@ impl Bind for Term<Cns> {
             Term::Mu(mu) => mu.bind(k, max_id),
             Term::Xtor(xtor) => xtor.bind(k, max_id),
             Term::XCase(xcase) => xcase.bind(k, max_id),
+            Term::NestedXCase(_) => panic!("Nested matches must be compiled before focusing"),
         }
     }
 }

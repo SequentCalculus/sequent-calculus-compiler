@@ -221,6 +221,12 @@ impl<C: Chi> Print for NestedXCase<C> {
     }
 }
 
+impl<C: Chi> From<NestedXCase<C>> for Term<C> {
+    fn from(value: NestedXCase<C>) -> Self {
+        Term::NestedXCase(value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -754,5 +760,418 @@ mod tests {
             &numbered_cut("x", 22, "beta", 0),
         );
         assert_eq!(free_vars(&renamed), free_vars(&original));
+    }
+
+    use crate::syntax::{
+        Codata, CodataDeclaration, CtorSig, Data, DataDeclaration, Def, DtorSig, Prog,
+    };
+    use crate::traits::{Bind, Focusing, IsCovalue, IsValue, Typed};
+
+    fn nested_case_term() -> Term<Cns> {
+        NestedXCase {
+            prdcns: Cns,
+            ty: nat(),
+            clauses: vec![
+                clause(
+                    AnyPattern::Producer(Pattern::Xtor(Xtor {
+                        prdcns: Prd,
+                        name: id("Succ"),
+                        args: vec![producer_pattern("x")],
+                        ty: nat(),
+                    })),
+                    cut("x", "alpha"),
+                ),
+                clause(
+                    AnyPattern::Producer(Pattern::Xtor(Xtor {
+                        prdcns: Prd,
+                        name: id("Zero"),
+                        args: vec![],
+                        ty: nat(),
+                    })),
+                    cut("x", "alpha"),
+                ),
+            ],
+        }
+        .into()
+    }
+
+    fn nested_new_term() -> Term<Prd> {
+        let stream = Ty::Decl(id("Stream"));
+
+        NestedXCase {
+            prdcns: Prd,
+            ty: stream.clone(),
+            clauses: vec![
+                clause(
+                    AnyPattern::Consumer(Pattern::Xtor(Xtor {
+                        prdcns: Cns,
+                        name: id("head"),
+                        args: vec![consumer_pattern("alpha")],
+                        ty: stream.clone(),
+                    })),
+                    cut("x", "alpha"),
+                ),
+                clause(
+                    AnyPattern::Consumer(Pattern::Xtor(Xtor {
+                        prdcns: Cns,
+                        name: id("tail"),
+                        args: vec![AnyPattern::Consumer(Pattern::XVar(XVar {
+                            prdcns: Cns,
+                            var: id("rest"),
+                            ty: stream.clone(),
+                        }))],
+                        ty: stream,
+                    })),
+                    cut("x", "alpha"),
+                ),
+            ],
+        }
+        .into()
+    }
+
+    fn integration_program(context: TypingContext, body: Statement) -> Prog {
+        Prog {
+            defs: vec![Def {
+                name: id("f"),
+                context,
+                body,
+            }],
+            data_types: vec![DataDeclaration {
+                dat: Data,
+                name: id("Nat"),
+                xtors: vec![
+                    CtorSig {
+                        xtor: Data,
+                        name: id("Zero"),
+                        args: TypingContext::default(),
+                    },
+                    CtorSig {
+                        xtor: Data,
+                        name: id("Succ"),
+                        args: TypingContext {
+                            bindings: vec![binding("pred", Chirality::Prd)],
+                        },
+                    },
+                ],
+            }],
+            codata_types: vec![CodataDeclaration {
+                dat: Codata,
+                name: id("Stream"),
+                xtors: vec![
+                    DtorSig {
+                        xtor: Codata,
+                        name: id("head"),
+                        args: TypingContext {
+                            bindings: vec![binding("result", Chirality::Cns)],
+                        },
+                    },
+                    DtorSig {
+                        xtor: Codata,
+                        name: id("tail"),
+                        args: TypingContext {
+                            bindings: vec![ContextBinding {
+                                var: id("next"),
+                                chi: Chirality::Cns,
+                                ty: Ty::Decl(id("Stream")),
+                            }],
+                        },
+                    },
+                ],
+            }],
+            max_id: 0,
+        }
+    }
+
+    fn case_program() -> Prog {
+        integration_program(
+            TypingContext {
+                bindings: vec![
+                    binding("x", Chirality::Prd),
+                    binding("alpha", Chirality::Cns),
+                ],
+            },
+            Statement::Cut(Cut::new(producer("x"), nested_case_term(), nat())),
+        )
+    }
+
+    fn new_program() -> Prog {
+        let stream = Ty::Decl(id("Stream"));
+
+        integration_program(
+            TypingContext {
+                bindings: vec![
+                    binding("x", Chirality::Prd),
+                    binding("alpha", Chirality::Cns),
+                    ContextBinding {
+                        var: id("k"),
+                        chi: Chirality::Cns,
+                        ty: stream.clone(),
+                    },
+                ],
+            },
+            Statement::Cut(Cut::new(
+                nested_new_term(),
+                Term::XVar(XVar {
+                    prdcns: Cns,
+                    var: id("k"),
+                    ty: stream.clone(),
+                }),
+                stream,
+            )),
+        )
+    }
+
+    fn numbered_producer_pattern(name: &str, number: ID) -> AnyPattern {
+        AnyPattern::Producer(Pattern::XVar(XVar {
+            prdcns: Prd,
+            var: Identifier {
+                name: name.to_string(),
+                id: number,
+            },
+            ty: nat(),
+        }))
+    }
+
+    #[test]
+    fn term_case_integrates_with_definition_uniquification_and_printing() {
+        let mut program = case_program();
+        let source = nested_case_term();
+
+        assert_eq!(source.get_type(), nat());
+        assert!(source.is_covalue(&program.codata_types));
+
+        program.uniquify();
+
+        assert_eq!(program.max_id, 3);
+        assert_eq!(
+            program.defs[0].context.bindings,
+            vec![
+                numbered_binding("x", Chirality::Prd, 1),
+                numbered_binding("alpha", Chirality::Cns, 2),
+            ],
+        );
+
+        let Statement::Cut(cut) = &program.defs[0].body else {
+            panic!("Expected a cut")
+        };
+
+        assert_eq!(cut.producer.as_ref(), &numbered_var(Prd, "x", 1));
+
+        let Term::NestedXCase(case) = cut.consumer.as_ref() else {
+            panic!("Expected a nested case")
+        };
+
+        assert_eq!(
+            case.clauses[0].binder_context().bindings,
+            vec![numbered_binding("x", Chirality::Prd, 3)],
+        );
+        assert_eq!(
+            case.clauses[0].body.as_ref(),
+            &numbered_cut("x", 3, "alpha", 2),
+        );
+        assert_eq!(
+            case.clauses[1].body.as_ref(),
+            &numbered_cut("x", 1, "alpha", 2),
+        );
+        assert_eq!(
+            free_vars(&program.defs[0].body),
+            BTreeSet::from([
+                numbered_binding("x", Chirality::Prd, 1),
+                numbered_binding("alpha", Chirality::Cns, 2),
+            ]),
+        );
+
+        assert!(program.print_to_string(None).contains("Succ(x_3)"));
+    }
+
+    #[test]
+    fn term_new_integrates_with_definition_uniquification_and_printing() {
+        let mut program = new_program();
+        let source = nested_new_term();
+
+        assert_eq!(source.get_type(), Ty::Decl(id("Stream")));
+        assert!(source.is_value(&program.codata_types));
+
+        program.uniquify();
+
+        assert_eq!(program.max_id, 5);
+
+        let Statement::Cut(cut) = &program.defs[0].body else {
+            panic!("Expected a cut")
+        };
+
+        let Term::NestedXCase(new) = cut.producer.as_ref() else {
+            panic!("Expected a nested new")
+        };
+
+        assert_eq!(
+            new.clauses[0].binder_context().bindings,
+            vec![numbered_binding("alpha", Chirality::Cns, 4)],
+        );
+        assert_eq!(
+            new.clauses[0].body.as_ref(),
+            &numbered_cut("x", 1, "alpha", 4),
+        );
+        assert_eq!(
+            new.clauses[1].body.as_ref(),
+            &numbered_cut("x", 1, "alpha", 2),
+        );
+
+        let expected_k = ContextBinding {
+            var: Identifier {
+                name: "k".to_string(),
+                id: 3,
+            },
+            chi: Chirality::Cns,
+            ty: Ty::Decl(id("Stream")),
+        };
+
+        assert_eq!(
+            program.defs[0].context.bindings,
+            vec![
+                numbered_binding("x", Chirality::Prd, 1),
+                numbered_binding("alpha", Chirality::Cns, 2),
+                expected_k.clone(),
+            ],
+        );
+        assert_eq!(
+            free_vars(&program.defs[0].body),
+            BTreeSet::from([
+                numbered_binding("x", Chirality::Prd, 1),
+                numbered_binding("alpha", Chirality::Cns, 2),
+                expected_k,
+            ]),
+        );
+
+        assert!(program.print_to_string(None).contains("head(alpha_4)"));
+    }
+
+    #[test]
+    fn term_operations_recurse_into_nested_matches_in_clause_bodies() {
+        let inner: Term<Cns> = NestedXCase {
+            prdcns: Cns,
+            ty: nat(),
+            clauses: vec![
+                clause(
+                    AnyPattern::Producer(Pattern::Xtor(Xtor {
+                        prdcns: Prd,
+                        name: id("Succ"),
+                        args: vec![producer_pattern("x")],
+                        ty: nat(),
+                    })),
+                    cut("x", "alpha"),
+                ),
+                clause(wildcard(), cut("x", "beta")),
+            ],
+        }
+        .into();
+
+        let outer: Term<Cns> = NestedXCase {
+            prdcns: Cns,
+            ty: nat(),
+            clauses: vec![clause(
+                producer_pattern("x"),
+                Statement::Cut(Cut::new(producer("x"), inner, nat())),
+            )],
+        }
+        .into();
+
+        assert_eq!(
+            free_vars(&outer),
+            BTreeSet::from([
+                binding("alpha", Chirality::Cns),
+                binding("beta", Chirality::Cns),
+            ]),
+        );
+
+        let substituted = outer.subst_sim(
+            &[(id("x"), producer("blocked_replacement"))],
+            &[(id("alpha"), consumer("changed_alpha"))],
+        );
+
+        let mut max_id = 10;
+        let renamed = substituted.uniquify(&mut max_id);
+
+        let expected_inner: Term<Cns> = NestedXCase {
+            prdcns: Cns,
+            ty: nat(),
+            clauses: vec![
+                clause(
+                    AnyPattern::Producer(Pattern::Xtor(Xtor {
+                        prdcns: Prd,
+                        name: id("Succ"),
+                        args: vec![numbered_producer_pattern("x", 12)],
+                        ty: nat(),
+                    })),
+                    numbered_cut("x", 12, "changed_alpha", 0),
+                ),
+                clause(wildcard(), numbered_cut("x", 11, "beta", 0)),
+            ],
+        }
+        .into();
+
+        let expected: Term<Cns> = NestedXCase {
+            prdcns: Cns,
+            ty: nat(),
+            clauses: vec![clause(
+                numbered_producer_pattern("x", 11),
+                Statement::Cut(Cut::new(numbered_var(Prd, "x", 11), expected_inner, nat())),
+            )],
+        }
+        .into();
+
+        assert_eq!(max_id, 12);
+        assert_eq!(renamed, expected);
+        assert_eq!(
+            free_vars(&renamed),
+            BTreeSet::from([
+                binding("changed_alpha", Chirality::Cns),
+                binding("beta", Chirality::Cns),
+            ]),
+        );
+    }
+
+    #[test]
+    fn term_phase_check_rejects_uncompiled_case_and_new() {
+        for program in [case_program(), new_program()] {
+            assert_eq!(
+                crate::typing::check_program(&program),
+                Err(crate::typing::TypingError::NestedMatchNotCompiled),
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "Nested matches must be compiled before focusing")]
+    fn term_focusing_rejects_a_nested_case() {
+        let mut max_id = 0;
+        let _ = nested_case_term().focus(&mut max_id);
+    }
+
+    #[test]
+    #[should_panic(expected = "Nested matches must be compiled before focusing")]
+    fn term_focusing_rejects_a_nested_new() {
+        let mut max_id = 0;
+        let _ = nested_new_term().focus(&mut max_id);
+    }
+
+    #[test]
+    #[should_panic(expected = "Nested matches must be compiled before focusing")]
+    fn term_binding_rejects_a_nested_case() {
+        let mut max_id = 0;
+        let _ = nested_case_term().bind(
+            Box::new(|_, _| panic!("The continuation must not run")),
+            &mut max_id,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Nested matches must be compiled before focusing")]
+    fn term_binding_rejects_a_nested_new() {
+        let mut max_id = 0;
+        let _ = nested_new_term().bind(
+            Box::new(|_, _| panic!("The continuation must not run")),
+            &mut max_id,
+        );
     }
 }
