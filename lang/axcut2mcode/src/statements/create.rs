@@ -2,7 +2,7 @@
 
 use axcut::syntax::Identifier;
 use axcut::syntax::statements::{Clause, Create};
-use mcode::syntax::{Fun, FunctionName, Statement, Val, Value, Variable};
+use mcode::syntax::{ConstantName, Fun, FunctionName, Statement, Val, Value, Variable};
 
 use crate::layout;
 use crate::renaming::Renaming;
@@ -12,14 +12,11 @@ impl Translating for Create {
     type Target = Statement;
 
     /// This implementation allocates a block holding the method table and the environment of the
-    /// closure, and binds a fresh variable to it. The method table is a constant block with one
-    /// function per clause, in the order of the xtors in the type declaration, so `invoke` finds
-    /// the function at the position of the xtor. The environment at the end of the context is
-    /// replaced by the new variable.
+    /// closure, and binds a fresh variable to it. The environment at the end of the context is
+    /// replaced by the new variable. A closure without clauses can never be invoked and gets no
+    /// method table, because a constant block must not be empty, so word 0 of its block stays
+    /// undefined.
     fn translate(&self, mut rho: Renaming, state: &mut TranslatingState) -> Self::Target {
-        if self.clauses.is_empty() {
-            todo!("step 9");
-        }
         let environment = self
             .context
             .as_ref()
@@ -29,45 +26,63 @@ impl Translating for Create {
             .vars();
         let fields = rho.pop_tail(&environment);
         let target = state.names.fresh_variable(&self.var.name);
-        let table = state
-            .names
-            .fresh_constant(&format!("{}_{}", state.prefix, self.var.name));
-
-        // the constant block is placed before those emitted for the clauses
-        let position = state.vals.len();
-        let declaration = self.ty.lookup_type_declaration(state.types);
-        let functions = declaration
-            .xtors
-            .iter()
-            .map(|xtor| {
-                let clause = self
-                    .clauses
-                    .iter()
-                    .find(|clause| clause.xtor == xtor.name)
-                    .unwrap_or_else(|| panic!("there is no clause for xtor {}", xtor.name.name));
-                let name = state
-                    .names
-                    .fresh_function(&format!("{}_{}", table.0, xtor.name.name));
-                emit_function(name.clone(), clause, &environment, state);
-                Value::Function(name)
-            })
-            .collect();
-        state.vals.insert(
-            position,
-            Val {
-                name: table.clone(),
-                values: functions,
-            },
-        );
+        let word0 = if self.clauses.is_empty() {
+            Value::Undefined
+        } else {
+            Value::Constant(emit_table(self, &environment, state))
+        };
 
         rho.push(self.var.clone(), target.clone());
         layout::build_block(
             target,
-            Value::Constant(table).into(),
+            word0.into(),
             fields,
             self.next.translate(rho, state),
         )
     }
+}
+
+/// This function emits the method table of a closure and returns its name. The method table is a
+/// constant block with one function per clause, in the order of the xtors in the type declaration,
+/// so `invoke` finds the function at the position of the xtor.
+/// - `create` is the creation of the closure.
+/// - `environment` are the variables of the environment of the closure.
+/// - `state` is the state of the translation.
+fn emit_table(
+    create: &Create,
+    environment: &[Identifier],
+    state: &mut TranslatingState,
+) -> ConstantName {
+    let table = state
+        .names
+        .fresh_constant(&format!("{}_{}", state.prefix, create.var.name));
+    // the constant block is placed before those emitted for the clauses
+    let position = state.vals.len();
+    let declaration = create.ty.lookup_type_declaration(state.types);
+    let functions = declaration
+        .xtors
+        .iter()
+        .map(|xtor| {
+            let clause = create
+                .clauses
+                .iter()
+                .find(|clause| clause.xtor == xtor.name)
+                .unwrap_or_else(|| panic!("there is no clause for xtor {}", xtor.name.name));
+            let name = state
+                .names
+                .fresh_function(&format!("{}_{}", table.0, xtor.name.name));
+            emit_function(name.clone(), clause, environment, state);
+            Value::Function(name)
+        })
+        .collect();
+    state.vals.insert(
+        position,
+        Val {
+            name: table.clone(),
+            values: functions,
+        },
+    );
+    table
 }
 
 /// This function emits the function for a clause of a closure together with the label at which it
@@ -224,6 +239,28 @@ mod tests {
              def main_k_Ret_body[r] =\n    extern exit(r)\n\n\
              fun main_k_Ret(r, self) = main_k_Ret_body\n\n\
              val main_k = main_k_Ret\n"
+        );
+    }
+
+    /// This test checks a closure without clauses, which gets no method table, so word 0 of its
+    /// block stays undefined.
+    #[test]
+    fn closure_without_clauses() {
+        let ty_void = ty_decl!(id!("Void"), []);
+        let body = create!(
+            id!("k", 2),
+            ty!(id!("Void")),
+            [bind!(id!("a", 1))],
+            [],
+            lit!(0, id!("r", 3), exit!(id!("r", 3)))
+        );
+        let main = def!(id!("main"), [bind!(id!("a", 1))], body);
+        let program = translate_program(&prog!([main], [ty_void], 3));
+        assert_eq!(program.check(), Ok(()));
+        assert_eq!(
+            program.print_to_string(None),
+            "def main[a] =\n    k = new 2\n    set k 0 undefined\n    set k 1 a\n    \
+             let r = 0\n    extern exit(r)\n"
         );
     }
 }

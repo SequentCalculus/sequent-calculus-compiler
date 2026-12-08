@@ -15,10 +15,12 @@ impl Translating for Switch {
     /// declaration, so the tag selects the right one, whatever the order of the clauses. Each
     /// clause becomes the body of a fresh label, which loads the fields into fresh variables. The
     /// block is consumed in AxCut, but its mcode variable is still visible in the labels, because
-    /// `switch` keeps all variables.
+    /// `switch` keeps all variables. A type without xtors has no values, so a switch without
+    /// clauses can never be reached and becomes `undefined`, as mcode has no switch without
+    /// labels.
     fn translate(&self, mut rho: Renaming, state: &mut TranslatingState) -> Self::Target {
         if self.clauses.is_empty() {
-            todo!("step 9");
+            return Statement::Undefined;
         }
         let block = rho.pop(&self.var);
         let tag = state.names.fresh_variable("t");
@@ -109,6 +111,24 @@ mod tests {
             "def main[xs] =\n    t = get xs 0\n    switch t(main_Nil, main_Cons)\n\n\
              def main_Nil[] =\n    let r = 0\n    extern exit(r)\n\n\
              def main_Cons[xs] =\n    y = get xs 1\n    ys = get xs 2\n    extern exit(y)\n"
+        );
+    }
+
+    /// This test checks that a switch without clauses becomes `undefined`.
+    #[test]
+    fn no_clauses() {
+        let ty_void = ty_decl!(id!("Void"), []);
+        let body = switch!(id!("v", 1), ty!(id!("Void")), []);
+        let main = def!(
+            id!("main"),
+            [bind!(id!("v", 1), prd!(), ty!(id!("Void")))],
+            body
+        );
+        let program = translate_program(&prog!([main], [ty_void], 1));
+        assert_eq!(program.check(), Ok(()));
+        assert_eq!(
+            program.print_to_string(None),
+            "def main[v] =\n    undefined\n"
         );
     }
 }

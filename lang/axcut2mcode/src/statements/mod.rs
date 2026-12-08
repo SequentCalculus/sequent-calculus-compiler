@@ -12,6 +12,7 @@ pub mod op;
 pub mod print;
 pub mod substitute;
 pub mod switch;
+pub mod unreachable;
 
 use axcut::syntax::Statement;
 
@@ -34,7 +35,7 @@ impl Translating for Statement {
             Statement::Switch(switch) => switch.translate(rho, state),
             Statement::Create(create) => create.translate(rho, state),
             Statement::Invoke(invoke) => invoke.translate(rho, state),
-            Statement::Unreachable(_) => todo!("step 9"),
+            Statement::Unreachable(unreachable) => unreachable.translate(rho, state),
         }
     }
 }
