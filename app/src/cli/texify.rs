@@ -78,6 +78,7 @@ pub fn exec(cmd: Args) -> miette::Result<()> {
             drv.print_aarch64(&cmd.filepath, driver::PrintMode::Latex)?;
             drv.print_latex_all(&cmd.filepath, &Arch::AARCH64)?;
         }
+        Backend::Mcode => {}
         Backend::Rv64 => {}
         Backend::X86_64 => {
             drv.print_x86_64(&cmd.filepath, driver::PrintMode::Latex)?;

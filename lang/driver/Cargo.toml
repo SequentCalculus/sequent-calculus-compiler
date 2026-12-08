@@ -18,6 +18,7 @@ include = ["/infrastructure", "/src", "/templates", "askama.toml"]
 axcut         = { workspace = true }
 axcut2aarch64 = { workspace = true }
 axcut2backend = { workspace = true }
+axcut2mcode   = { workspace = true }
 axcut2x86_64  = { workspace = true }
 axcut2rv64    = { workspace = true }
 fun           = { workspace = true }

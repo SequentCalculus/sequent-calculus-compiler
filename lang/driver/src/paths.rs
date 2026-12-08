@@ -49,6 +49,9 @@ pub const X86_64_PATH: &str = "x86_64";
 /// Path for 64-Bit Risc-V assembly files
 pub const RV_64_PATH: &str = "rv_64";
 
+/// Path for mcode files
+pub const MCODE_PATH: &str = "mcode";
+
 /// Path for generated C files
 pub const INFRA_PATH: &str = "infrastructure";
 
@@ -163,6 +166,20 @@ impl Paths {
     /// Create the directory for files after linearization, if it doesn't exist yet.
     pub fn create_linearized_dir() {
         create_dir_all(Paths::linearized_dir()).expect("Could not create path");
+    }
+
+    /// Return the directory for mcode files.
+    /// ```rust
+    /// use driver::paths::Paths;
+    /// assert_eq!(Paths::mcode_dir().to_str().unwrap(), "target_scc/mcode")
+    /// ```
+    pub fn mcode_dir() -> PathBuf {
+        Path::new(TARGET_PATH).join(MCODE_PATH)
+    }
+
+    /// Create the directory for mcode files, if it doesn't exist yet.
+    pub fn create_mcode_dir() {
+        create_dir_all(Paths::mcode_dir()).expect("Could not create path");
     }
 
     /// Return the directory for the infrastructure files.

@@ -4,6 +4,7 @@
 #[derive(clap::ValueEnum, Clone)]
 pub enum Backend {
     Aarch64,
+    Mcode,
     Rv64,
     X86_64,
 }

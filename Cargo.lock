@@ -482,6 +482,7 @@ dependencies = [
  "axcut",
  "axcut2aarch64",
  "axcut2backend",
+ "axcut2mcode",
  "axcut2rv64",
  "axcut2x86_64",
  "core2axcut",

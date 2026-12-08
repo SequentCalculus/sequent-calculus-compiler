@@ -1,4 +1,4 @@
-//! This module contains the command for generating assembly code for a file.
+//! This module contains the command for generating assembly code or mcode for a file.
 
 use driver::{Driver, PrintMode};
 use std::path::PathBuf;
@@ -54,6 +54,9 @@ pub fn exec(cmd: Args) -> miette::Result<()> {
         }
         Backend::X86_64 => {
             drv.compile_x86_64(&cmd.filepath, cmd.heap_size)?;
+        }
+        Backend::Mcode => {
+            drv.print_mcode(&cmd.filepath)?;
         }
     }
     if cmd.timings {
