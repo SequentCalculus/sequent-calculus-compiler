@@ -98,7 +98,7 @@ impl EndToEndTest {
             command.arg(arg);
         }
         let result = match command.output() {
-            Ok(res) => res.stdout,
+            Ok(res) => res,
             Err(err) => return self.to_fail(err),
         };
 
