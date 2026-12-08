@@ -32,6 +32,26 @@ fn arith_print() {
 }
 
 #[test]
+fn either_exit() {
+    check_golden("either_exit", axcut_examples::either_exit());
+}
+
+#[test]
+fn either_print() {
+    check_golden("either_print", axcut_examples::either_print());
+}
+
+#[test]
+fn list_exit() {
+    check_golden("list_exit", axcut_examples::list_exit());
+}
+
+#[test]
+fn list_print() {
+    check_golden("list_print", axcut_examples::list_print());
+}
+
+#[test]
 fn mini_exit() {
     check_golden("mini_exit", axcut_examples::mini_exit());
 }
@@ -39,4 +59,24 @@ fn mini_exit() {
 #[test]
 fn mini_print() {
     check_golden("mini_print", axcut_examples::mini_print());
+}
+
+#[test]
+fn non_linear_exit() {
+    check_golden("non_linear_exit", axcut_examples::non_linear_exit());
+}
+
+#[test]
+fn non_linear_print() {
+    check_golden("non_linear_print", axcut_examples::non_linear_print());
+}
+
+#[test]
+fn quad_exit() {
+    check_golden("quad_exit", axcut_examples::quad_exit());
+}
+
+#[test]
+fn quad_print() {
+    check_golden("quad_print", axcut_examples::quad_print());
 }

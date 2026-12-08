@@ -26,7 +26,7 @@ main_:
     MOVZ X5, 0, LSL 0
     // lit z_2 <- 5;
     MOVZ X7, 5, LSL 0
-    // let zs_3: List = Cons(z_2, ws_1);
+    // let zs_3: List = Cons(ws_1, z_2);
     // #allocate memory
     // ##store values
     STR X7, [ X0, 56 ]
@@ -131,7 +131,7 @@ lab13:
     MOVZ X5, 4, LSL 0
     // lit y_4 <- 7;
     MOVZ X7, 7, LSL 0
-    // let ys_5: List = Cons(y_4, zs_3);
+    // let ys_5: List = Cons(zs_3, y_4);
     // #allocate memory
     // ##store values
     STR X7, [ X0, 56 ]
@@ -236,7 +236,7 @@ lab26:
     MOVZ X5, 4, LSL 0
     // lit x_6 <- 9;
     MOVZ X7, 9, LSL 0
-    // let xs_7: List = Cons(x_6, ys_5);
+    // let xs_7: List = Cons(ys_5, x_6);
     // #allocate memory
     // ##store values
     STR X7, [ X0, 56 ]

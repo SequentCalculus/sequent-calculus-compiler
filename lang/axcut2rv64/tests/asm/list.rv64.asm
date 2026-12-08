@@ -7,7 +7,7 @@ MV X4 X0
 LI X5 0
 // lit z_2 <- 5;
 LI X7 5
-// let zs_3: List = Cons(z_2, ws_1);
+// let zs_3: List = Cons(ws_1, z_2);
 // #allocate memory
 // ##store values
 SW X7 56 X2
@@ -104,7 +104,7 @@ lab13:
 LI X5 4
 // lit y_4 <- 7;
 LI X7 7
-// let ys_5: List = Cons(y_4, zs_3);
+// let ys_5: List = Cons(zs_3, y_4);
 // #allocate memory
 // ##store values
 SW X7 56 X2
@@ -201,7 +201,7 @@ lab26:
 LI X5 4
 // lit x_6 <- 9;
 LI X7 9
-// let xs_7: List = Cons(x_6, ys_5);
+// let xs_7: List = Cons(ys_5, x_6);
 // #allocate memory
 // ##store values
 SW X7 56 X2

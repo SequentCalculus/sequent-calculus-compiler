@@ -1,0 +1,26 @@
+def main[] =
+    let z = 8
+    let y = 6
+    let x = 4
+    let w = 2
+    q = new 5
+    set q 0 0
+    set q 1 z
+    set q 2 y
+    set q 3 x
+    set q 4 w
+    t = get q 0
+    switch t(main_Q)
+
+def main_Q[q] =
+    d = get q 1
+    c = get q 2
+    b = get q 3
+    a = get q 4
+    let z_2 = 7
+    e = add d z_2
+    extern output(e, () -> main_print)
+
+def main_print[] =
+    let ret = 0
+    extern exit(ret)

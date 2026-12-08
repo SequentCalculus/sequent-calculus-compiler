@@ -1,0 +1,64 @@
+def main[] =
+    let f = 3
+    let f_2 = 3
+    let f_3 = 3
+    let f_4 = 3
+    let f_5 = 3
+    let f_6 = 3
+    let f_7 = 3
+    let x = 3
+    b = new 2
+    set b 0 0
+    set b 1 x
+    bb = new 2
+    set bb 0 0
+    set bb 1 b
+    t = get bb 0
+    switch t(main_BB)
+
+def main_BB[bb] =
+    b_2 = get bb 1
+    t_2 = get b_2 0
+    switch t_2(main_B)
+
+def main_B[b_2, bb] =
+    x_2 = get b_2 1
+    d = new 2
+    set d 0 0
+    set d 1 x_2
+    dd = new 2
+    set dd 0 0
+    set dd 1 d
+    let y = 4
+    a = new 2
+    set a 0 0
+    set a 1 y
+    t_3 = get bb 0
+    switch t_3(main_BB_2)
+
+def main_BB_2[a, bb] =
+    b_3 = get bb 1
+    t_4 = get b_3 0
+    switch t_4(main_B_2)
+
+def main_B_2[a, b_3] =
+    x_3 = get b_3 1
+    a_2 = new 2
+    set a_2 0 0
+    set a_2 1 x_3
+    t_5 = get a_2 0
+    switch t_5(main_B_3)
+
+def main_B_3[a, a_2] =
+    x_4 = get a_2 1
+    t_6 = get a 0
+    switch t_6(main_B_4)
+
+def main_B_4[a, x_4] =
+    x_5 = get a 1
+    res = add x_5 x_4
+    extern output(res, () -> main_print)
+
+def main_print[] =
+    let ret = 0
+    extern exit(ret)

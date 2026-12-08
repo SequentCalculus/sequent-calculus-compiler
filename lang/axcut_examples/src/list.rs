@@ -35,8 +35,8 @@ pub fn list(exit_stmt: axcut::syntax::Statement) -> axcut::syntax::Prog {
                 ty!(id!("List")),
                 id!("Cons"),
                 [
-                    bind!(id!("z", 2)),
-                    bind!(id!("ws", 1), prd!(), ty!(id!("List")))
+                    bind!(id!("ws", 1), prd!(), ty!(id!("List"))),
+                    bind!(id!("z", 2))
                 ],
                 lit!(
                     7,
@@ -46,8 +46,8 @@ pub fn list(exit_stmt: axcut::syntax::Statement) -> axcut::syntax::Prog {
                         ty!(id!("List")),
                         id!("Cons"),
                         [
-                            bind!(id!("y", 4)),
-                            bind!(id!("zs", 3), prd!(), ty!(id!("List")))
+                            bind!(id!("zs", 3), prd!(), ty!(id!("List"))),
+                            bind!(id!("y", 4))
                         ],
                         lit!(
                             9,
@@ -57,8 +57,8 @@ pub fn list(exit_stmt: axcut::syntax::Statement) -> axcut::syntax::Prog {
                                 ty!(id!("List")),
                                 id!("Cons"),
                                 [
-                                    bind!(id!("x", 6)),
-                                    bind!(id!("ys", 5), prd!(), ty!(id!("List")))
+                                    bind!(id!("ys", 5), prd!(), ty!(id!("List"))),
+                                    bind!(id!("x", 6))
                                 ],
                                 switch!(
                                     id!("xs", 7),

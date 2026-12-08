@@ -4,6 +4,7 @@
 //! [renaming](renaming::Renaming), each top-level definition becomes a label, and the remaining
 //! parts of the bodies which need their own label in mcode are emitted as further labels.
 
+pub mod layout;
 pub mod names;
 pub mod program;
 pub mod renaming;

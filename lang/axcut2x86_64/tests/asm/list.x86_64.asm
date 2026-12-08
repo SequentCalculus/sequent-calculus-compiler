@@ -32,7 +32,7 @@ main_:
     mov rdx, 0
     ; lit z_2 <- 5;
     mov rdi, 5
-    ; let zs_3: List = Cons(z_2, ws_1);
+    ; let zs_3: List = Cons(ws_1, z_2);
     ; #allocate memory
     ; ##store values
     mov [rbx + 56], rdi
@@ -132,7 +132,7 @@ lab13:
     mov rdx, 5
     ; lit y_4 <- 7;
     mov rdi, 7
-    ; let ys_5: List = Cons(y_4, zs_3);
+    ; let ys_5: List = Cons(zs_3, y_4);
     ; #allocate memory
     ; ##store values
     mov [rbx + 56], rdi
@@ -232,7 +232,7 @@ lab26:
     mov rdx, 5
     ; lit x_6 <- 9;
     mov rdi, 9
-    ; let xs_7: List = Cons(x_6, ys_5);
+    ; let xs_7: List = Cons(ys_5, x_6);
     ; #allocate memory
     ; ##store values
     mov [rbx + 56], rdi

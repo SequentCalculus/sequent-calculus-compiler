@@ -1,0 +1,22 @@
+def main[] =
+    let z = 1
+    let x = 9
+    p = new 2
+    set p 0 1
+    set p 1 x
+    t = get p 0
+    switch t(main_Left, main_Right)
+
+def main_Left[p] =
+    a = get p 1
+    let err = 18446744073709551615
+    extern exit(err)
+
+def main_Right[p, z] =
+    b = get p 1
+    c = add b z
+    extern output(c, () -> main_print)
+
+def main_print[] =
+    let ret = 0
+    extern exit(ret)

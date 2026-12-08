@@ -69,6 +69,18 @@ impl Renaming {
             .collect()
     }
 
+    /// This function removes the binding for the given AxCut variable from the end of the
+    /// renaming and returns its mcode variable.
+    /// - `var` is the AxCut variable at the end of the context.
+    ///
+    /// # Panics
+    ///
+    /// A panic is caused if the end of the renaming is not this variable, which means that the
+    /// AxCut program was not linearized.
+    pub fn pop(&mut self, var: &Identifier) -> Variable {
+        self.pop_tail(std::slice::from_ref(var)).remove(0)
+    }
+
     /// This function computes the renaming after a `substitute`. The new context consists of the
     /// new bindings, each of which takes the mcode variable of the old variable it replaces.
     /// - `rearrange` are the pairs of new bindings and old variables of the `substitute`.
