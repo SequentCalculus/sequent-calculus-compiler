@@ -8,7 +8,7 @@ def main[] =
     g = add f c
     let h = 18446744073709551610
     i = mul h g
-    extern output(i, () -> main_print)
+    extern output(i, 1, () -> main_print)
 
 def main_print[] =
     let ret = 0

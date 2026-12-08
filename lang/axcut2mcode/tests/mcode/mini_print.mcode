@@ -9,7 +9,7 @@ def l[] =
 
 def j[y, x] =
     z = add x y
-    extern output(z, () -> j_print)
+    extern output(z, 1, () -> j_print)
 
 def j_print[] =
     let ret = 0

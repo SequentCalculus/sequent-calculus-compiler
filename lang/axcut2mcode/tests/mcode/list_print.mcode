@@ -26,7 +26,7 @@ def main_Nil[] =
 def main_Cons[xs] =
     as = get xs 1
     a = get xs 2
-    extern output(a, () -> main_print)
+    extern output(a, 1, () -> main_print)
 
 def main_print[] =
     let ret = 0

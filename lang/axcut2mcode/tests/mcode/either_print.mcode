@@ -15,7 +15,7 @@ def main_Left[p] =
 def main_Right[p, z] =
     b = get p 1
     c = add b z
-    extern output(c, () -> main_print)
+    extern output(c, 1, () -> main_print)
 
 def main_print[] =
     let ret = 0

@@ -18,7 +18,7 @@ def main_f_apply_body[k, self, x] =
     invoke h(b, k)
 
 def main_k_Ret_body[r] =
-    extern output(r, () -> main_k_Ret_print)
+    extern output(r, 1, () -> main_k_Ret_print)
 
 def main_k_Ret_print[] =
     let ret = 0

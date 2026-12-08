@@ -19,7 +19,7 @@ def sum[k, xs] =
     switch t(sum_Nil, sum_Cons)
 
 def main_t_Reti_body[r] =
-    extern output(r, () -> main_t_Reti_print)
+    extern output(r, 1, () -> main_t_Reti_print)
 
 def main_t_Reti_print[] =
     let ret = 0

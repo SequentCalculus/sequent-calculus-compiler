@@ -19,7 +19,7 @@ def main_Q[q] =
     a = get q 4
     let z_2 = 7
     e = add d z_2
-    extern output(e, () -> main_print)
+    extern output(e, 1, () -> main_print)
 
 def main_print[] =
     let ret = 0

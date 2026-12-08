@@ -57,7 +57,7 @@ def main_B_3[a, a_2] =
 def main_B_4[a, x_4] =
     x_5 = get a 1
     res = add x_5 x_4
-    extern output(res, () -> main_print)
+    extern output(res, 1, () -> main_print)
 
 def main_print[] =
     let ret = 0
