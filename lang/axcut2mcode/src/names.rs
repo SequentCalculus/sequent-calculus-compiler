@@ -5,14 +5,23 @@
 //! Labels, functions, and constant blocks are unique in the whole program. Variables are only
 //! unique within one top-level definition of AxCut, together with the labels extracted from it,
 //! which reuse its variables. Jumps between top-level definitions pass all values via the
-//! parameters, so variables can be reused across them. Variables never have the name of a label,
-//! function, or constant block, because a name in an expression is resolved to a function or
-//! constant block first.
+//! parameters, so variables can be reused across them. The same holds for the functions emitted
+//! for the clauses of closures, which start with no variables but their parameters, so each of
+//! them has its own scope. Variables never have the name of a label, function, or constant block,
+//! because a name in an expression is resolved to a function or constant block first.
 
 use mcode::syntax::names::KEYWORDS;
 use mcode::syntax::{ConstantName, FunctionName, Label, Variable};
 
 use std::collections::HashSet;
+
+/// This struct holds the variables of an enclosing scope while the variables of a function are
+/// generated, see [`Names::enter_function`].
+#[derive(Debug)]
+pub struct Scope {
+    /// The variables of the enclosing scope
+    variables: HashSet<String>,
+}
 
 /// This struct keeps track of the names given out so far.
 #[derive(Debug, Clone)]
@@ -50,7 +59,21 @@ impl Names {
             .collect();
     }
 
-    /// This function generates a fresh variable in the current top-level definition.
+    /// This function starts the scope of a function emitted for a clause of a closure, in which
+    /// no variable is taken yet, and returns the enclosing scope.
+    pub fn enter_function(&mut self) -> Scope {
+        Scope {
+            variables: std::mem::take(&mut self.local_variables),
+        }
+    }
+
+    /// This function returns to the enclosing scope after the scope of a function.
+    /// - `outer` is the enclosing scope returned by [`Names::enter_function`].
+    pub fn leave_function(&mut self, outer: Scope) {
+        self.local_variables = outer.variables;
+    }
+
+    /// This function generates a fresh variable in the current scope.
     /// - `hint` is the name the variable should preferably have.
     pub fn fresh_variable(&mut self, hint: &str) -> Variable {
         let name = first_free(hint, |candidate| {
@@ -138,8 +161,9 @@ mod tests {
     use super::*;
 
     /// This test checks that names from monomorphization keep their numbers, that keywords and
-    /// taken names get a suffix, and that variables of different top-level definitions may share
-    /// a name while labels never share a name with a variable.
+    /// taken names get a suffix, that variables of different top-level definitions and of a
+    /// function and its enclosing scope may share a name, and that labels never share a name with
+    /// a variable.
     #[test]
     fn fresh_names() {
         let mut names = Names::new();
@@ -153,6 +177,10 @@ mod tests {
 
         names.enter_definition(&[]);
         assert_eq!(names.fresh_variable("x").0, "x");
+        let outer = names.enter_function();
+        assert_eq!(names.fresh_variable("x").0, "x");
+        names.leave_function(outer);
+        assert_eq!(names.fresh_variable("x").0, "x_2");
         assert_eq!(names.fresh_label("x").0, "x_3");
         assert_eq!(names.fresh_variable("x_3").0, "x_3_2");
     }

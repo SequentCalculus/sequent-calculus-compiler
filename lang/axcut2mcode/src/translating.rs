@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 /// This struct defines the state of the translation from linearized [AxCut](axcut) into
 /// [mcode](mcode). It consists of the type declarations, the name generator, the label of each
-/// top-level definition, the label of the top-level definition currently translated, the
+/// top-level definition, the prefix of the names emitted for the body currently translated, the
 /// parameters of each label, and the labels, functions, and constant blocks emitted while
 /// translating the bodies.
 pub struct TranslatingState<'a> {
@@ -21,9 +21,10 @@ pub struct TranslatingState<'a> {
     pub names: Names,
     /// The mcode label of each top-level definition
     pub defines: HashMap<Identifier, Label>,
-    /// The mcode label of the top-level definition currently translated, which prefixes the
-    /// names of the labels emitted for its body
-    pub current_define: Label,
+    /// The name of the top-level definition or of the function for a clause of a closure whose
+    /// body is currently translated, which prefixes the names of the labels, functions, and
+    /// constant blocks emitted for the body
+    pub prefix: String,
     /// The parameters of each mcode label, i.e., of each top-level definition and each emitted
     /// label
     pub label_parameters: HashMap<Label, Vec<Variable>>,
@@ -41,7 +42,7 @@ impl TranslatingState<'_> {
     /// while translating its body, so the labels appear in the order in which they are nested.
     /// The annotation of the label consists of the free variables of its body, where a jump
     /// needs the parameters of its target.
-    /// - `hint` is appended to the name of the current top-level definition to form the name of
+    /// - `hint` is appended to the prefix of the body currently translated to form the name of
     ///   the label.
     /// - `translate_body` translates the body of the label.
     pub fn emit_def(
@@ -49,9 +50,7 @@ impl TranslatingState<'_> {
         hint: &str,
         translate_body: impl FnOnce(&mut Self) -> Statement,
     ) -> Label {
-        let label = self
-            .names
-            .fresh_label(&format!("{}_{hint}", self.current_define.0));
+        let label = self.names.fresh_label(&format!("{}_{hint}", self.prefix));
         let position = self.emitted_defs.len();
         let body = translate_body(self);
         let parameters: Vec<Variable> = body

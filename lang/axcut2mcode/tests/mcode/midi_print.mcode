@@ -1,0 +1,82 @@
+def main[] =
+    t = new 1
+    set t 0 main_t
+    k = new 2
+    set k 0 main_k
+    set k 1 t
+    zs = new 1
+    set zs 0 0
+    let n = 3
+    let xs = zs, i = n
+    jump range
+
+def range[k, xs, i] =
+    c = equ i 0
+    switch c(range_else, range_then)
+
+def sum[k, xs] =
+    t = get xs 0
+    switch t(sum_Nil, sum_Cons)
+
+def main_t_Reti_body[r] =
+    extern output(r, () -> main_t_Reti_print)
+
+def main_t_Reti_print[] =
+    let ret = 0
+    extern exit(ret)
+
+def main_k_Retl_body[as, self] =
+    t = get self 1
+    let k = t, xs = as
+    jump sum
+
+def range_then[k, xs] =
+    t = get k 0
+    h = fetch t 0
+    invoke h(xs, k)
+
+def range_else[i, k, xs] =
+    ys = new 3
+    set ys 0 1
+    set ys 1 xs
+    set ys 2 i
+    let o = 18446744073709551615
+    j = add i o
+    let xs = ys, i = j
+    jump range
+
+def sum_Nil[k] =
+    let z = 0
+    t_2 = get k 0
+    h = fetch t_2 0
+    invoke h(z, k)
+
+def sum_Cons[k, xs] =
+    ys = get xs 1
+    y = get xs 2
+    j = new 3
+    set j 0 sum_j
+    set j 1 k
+    set j 2 y
+    let k = j, xs = ys
+    jump sum
+
+def sum_j_Reti_body[r, self] =
+    k = get self 1
+    y = get self 2
+    s = add y r
+    t = get k 0
+    h = fetch t 0
+    invoke h(s, k)
+
+fun main_t_Reti(r, self) = main_t_Reti_body
+
+fun main_k_Retl(as, self) = main_k_Retl_body
+
+fun sum_j_Reti(r, self) = sum_j_Reti_body
+
+val main_t = main_t_Reti
+
+val main_k = main_k_Retl
+
+val sum_j = sum_j_Reti

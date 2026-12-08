@@ -32,6 +32,16 @@ fn arith_print() {
 }
 
 #[test]
+fn closure_exit() {
+    check_golden("closure_exit", axcut_examples::closure_exit());
+}
+
+#[test]
+fn closure_print() {
+    check_golden("closure_print", axcut_examples::closure_print());
+}
+
+#[test]
 fn either_exit() {
     check_golden("either_exit", axcut_examples::either_exit());
 }
@@ -49,6 +59,16 @@ fn list_exit() {
 #[test]
 fn list_print() {
     check_golden("list_print", axcut_examples::list_print());
+}
+
+#[test]
+fn midi_exit() {
+    check_golden("midi_exit", axcut_examples::midi_exit());
+}
+
+#[test]
+fn midi_print() {
+    check_golden("midi_print", axcut_examples::midi_print());
 }
 
 #[test]

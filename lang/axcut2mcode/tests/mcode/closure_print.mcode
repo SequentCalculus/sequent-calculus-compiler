@@ -1,0 +1,33 @@
+def main[] =
+    let a = 9
+    f = new 2
+    set f 0 main_f
+    set f 1 a
+    k = new 1
+    set k 0 main_k
+    let y = 1
+    t = get f 0
+    h = fetch t 0
+    invoke h(y, k, f)
+
+def main_f_apply_body[k, self, x] =
+    a = get self 1
+    b = add a x
+    t = get k 0
+    h = fetch t 0
+    invoke h(b, k)
+
+def main_k_Ret_body[r] =
+    extern output(r, () -> main_k_Ret_print)
+
+def main_k_Ret_print[] =
+    let ret = 0
+    extern exit(ret)
+
+fun main_f_apply(x, k, self) = main_f_apply_body
+
+fun main_k_Ret(r, self) = main_k_Ret_body
+
+val main_f = main_f_apply
+
+val main_k = main_k_Ret

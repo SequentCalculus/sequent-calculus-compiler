@@ -2,8 +2,10 @@
 //! form has its own module implementing [`Translating`] for it.
 
 pub mod call;
+pub mod create;
 pub mod exit;
 pub mod ifc;
+pub mod invoke;
 pub mod r#let;
 pub mod literal;
 pub mod op;
@@ -30,7 +32,8 @@ impl Translating for Statement {
             Statement::IfC(ifc) => ifc.translate(rho, state),
             Statement::Let(r#let) => r#let.translate(rho, state),
             Statement::Switch(switch) => switch.translate(rho, state),
-            Statement::Create(_) | Statement::Invoke(_) => todo!("step 8"),
+            Statement::Create(create) => create.translate(rho, state),
+            Statement::Invoke(invoke) => invoke.translate(rho, state),
             Statement::Unreachable(_) => todo!("step 9"),
         }
     }
