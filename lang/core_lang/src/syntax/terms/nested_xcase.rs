@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use crate::traits::{Subst, TypedFreeVars};
+use crate::traits::{Subst, TypedFreeVars, Uniquify};
 
 use crate::syntax::{
-    AnyPattern, Chi, Chirality, Cns, ContextBinding, Identifier, Prd, Statement, Term, Ty,
-    TypingContext,
+    AnyPattern, Chi, Chirality, Cns, ContextBinding, ID, Identifier, Prd, Statement, Term, Ty,
+    TypingContext, XVar,
 };
 
 /// An ordered match clause with one outer pattern and a statement body.
@@ -132,6 +132,60 @@ impl<C: Chi> Subst for NestedXCase<C> {
         cons_subst: &[(Identifier, Term<Cns>)],
     ) -> Self::Target {
         self.clauses = self.clauses.subst_sim(prod_subst, cons_subst);
+
+        self
+    }
+}
+
+impl Uniquify for NestedClause {
+    fn uniquify(mut self, max_id: &mut ID) -> Self {
+        let old_binders = self.binder_context();
+
+        self.pattern = self.pattern.uniquify(max_id);
+        let new_binders = self.binder_context();
+
+        let mut prod_subst: Vec<(Identifier, Term<Prd>)> = vec![];
+        let mut cons_subst: Vec<(Identifier, Term<Cns>)> = vec![];
+
+        for (old, new) in old_binders.bindings.iter().zip(&new_binders.bindings) {
+            if old.var != new.var {
+                match old.chi {
+                    Chirality::Prd => {
+                        prod_subst.push((
+                            old.var.clone(),
+                            Term::XVar(XVar {
+                                prdcns: Prd,
+                                var: new.var.clone(),
+                                ty: new.ty.clone(),
+                            }),
+                        ));
+                    }
+                    Chirality::Cns => {
+                        cons_subst.push((
+                            old.var.clone(),
+                            Term::XVar(XVar {
+                                prdcns: Cns,
+                                var: new.var.clone(),
+                                ty: new.ty.clone(),
+                            }),
+                        ));
+                    }
+                }
+            }
+        }
+
+        self.body = self
+            .body
+            .subst_sim(&prod_subst, &cons_subst)
+            .uniquify(max_id);
+
+        self
+    }
+}
+
+impl<C: Chi> Uniquify for NestedXCase<C> {
+    fn uniquify(mut self, max_id: &mut ID) -> Self {
+        self.clauses = self.clauses.uniquify(max_id);
 
         self
     }
@@ -417,5 +471,258 @@ mod tests {
 
         assert_eq!(substituted.pattern, original.pattern);
         assert_eq!(substituted.body.as_ref(), &cut("replacement", "alpha"),);
+    }
+
+    fn numbered_var<C: Chi>(chi: C, name: &str, number: ID) -> Term<C> {
+        Term::XVar(XVar {
+            prdcns: chi,
+            var: Identifier {
+                name: name.to_string(),
+                id: number,
+            },
+            ty: nat(),
+        })
+    }
+
+    fn numbered_binding(name: &str, chi: Chirality, number: ID) -> ContextBinding {
+        let mut result = binding(name, chi);
+        result.var.id = number;
+        result
+    }
+
+    fn numbered_cut(p: &str, p_id: ID, c: &str, c_id: ID) -> Statement {
+        Statement::Cut(Cut::new(
+            numbered_var(Prd, p, p_id),
+            numbered_var(Cns, c, c_id),
+            nat(),
+        ))
+    }
+
+    fn numbered_mu<C: Chi>(chi: C, name: &str, number: ID, body: Statement) -> Term<C> {
+        Term::Mu(crate::syntax::Mu {
+            prdcns: chi,
+            variable: Identifier {
+                name: name.to_string(),
+                id: number,
+            },
+            statement: Rc::new(body),
+            ty: nat(),
+        })
+    }
+
+    #[test]
+    fn uniquify_updates_nested_pattern_binders_and_body_occurrences_together() {
+        let original = clause(nested_pattern(), cut("x", "alpha"));
+        let mut max_id = 10;
+
+        let renamed = original.clone().uniquify(&mut max_id);
+
+        assert_eq!(max_id, 12);
+        assert_eq!(
+            renamed.binder_context().bindings,
+            vec![
+                numbered_binding("x", Chirality::Prd, 11),
+                numbered_binding("alpha", Chirality::Cns, 12),
+            ],
+        );
+        assert_eq!(renamed.body.as_ref(), &numbered_cut("x", 11, "alpha", 12),);
+        assert_eq!(free_vars(&renamed), free_vars(&original));
+
+        let AnyPattern::Producer(Pattern::Xtor(send)) = &renamed.pattern else {
+            panic!("Expected a Send pattern");
+        };
+
+        assert_eq!(send.name, id("Send"));
+        assert_eq!(send.ty, Ty::Decl(id("Request")));
+
+        let AnyPattern::Producer(Pattern::Xtor(succ)) = &send.args[0] else {
+            panic!("Expected a nested Succ pattern");
+        };
+
+        assert_eq!(succ.name, id("Succ"));
+        assert_eq!(succ.ty, nat());
+    }
+
+    #[test]
+    fn uniquify_recurses_through_nested_destructor_patterns() {
+        let pattern = AnyPattern::Consumer(Pattern::Xtor(Xtor {
+            prdcns: Cns,
+            name: id("tail"),
+            ty: Ty::Decl(id("Stream")),
+            args: vec![AnyPattern::Consumer(Pattern::Xtor(Xtor {
+                prdcns: Cns,
+                name: id("head"),
+                ty: Ty::Decl(id("Stream")),
+                args: vec![consumer_pattern("alpha")],
+            }))],
+        }));
+
+        let original = clause(pattern, cut("z", "alpha"));
+        let mut max_id = 40;
+
+        let renamed = original.clone().uniquify(&mut max_id);
+
+        assert_eq!(max_id, 41);
+        assert_eq!(
+            renamed.binder_context().bindings,
+            vec![numbered_binding("alpha", Chirality::Cns, 41)],
+        );
+        assert_eq!(renamed.body.as_ref(), &numbered_cut("z", 0, "alpha", 41),);
+        assert_eq!(free_vars(&renamed), free_vars(&original));
+    }
+
+    #[test]
+    fn uniquify_preserves_existing_binder_ids_and_free_identifiers() {
+        let mut name = id("x");
+        name.id = 7;
+
+        let pattern = AnyPattern::Producer(Pattern::XVar(XVar {
+            prdcns: Prd,
+            var: name,
+            ty: nat(),
+        }));
+
+        let original = clause(pattern, numbered_cut("x", 7, "alpha", 0));
+        let mut max_id = 10;
+
+        let renamed = original.clone().uniquify(&mut max_id);
+
+        assert_eq!(renamed, original);
+        assert_eq!(max_id, 10);
+        assert_eq!(
+            free_vars(&renamed),
+            BTreeSet::from([binding("alpha", Chirality::Cns)]),
+        );
+    }
+
+    #[test]
+    fn uniquify_respects_mu_tilde_shadowing_and_is_idempotent() {
+        let body = Statement::Cut(Cut::new(
+            producer("x"),
+            numbered_mu(Cns, "x", 0, cut("x", "alpha")),
+            nat(),
+        ));
+
+        let original = clause(nested_pattern(), body);
+        let mut max_id = 10;
+
+        let renamed = original.clone().uniquify(&mut max_id);
+
+        let expected_body = Statement::Cut(Cut::new(
+            numbered_var(Prd, "x", 11),
+            numbered_mu(Cns, "x", 13, numbered_cut("x", 13, "alpha", 12)),
+            nat(),
+        ));
+
+        assert_eq!(max_id, 13);
+        assert_eq!(
+            renamed.binder_context().bindings,
+            vec![
+                numbered_binding("x", Chirality::Prd, 11),
+                numbered_binding("alpha", Chirality::Cns, 12),
+            ],
+        );
+        assert_eq!(renamed.body.as_ref(), &expected_body);
+        assert_eq!(free_vars(&renamed), free_vars(&original));
+
+        let repeated = renamed.clone().uniquify(&mut max_id);
+
+        assert_eq!(repeated, renamed);
+        assert_eq!(max_id, 13);
+    }
+
+    #[test]
+    fn uniquify_respects_mu_shadowing_of_a_covariable() {
+        let body = Statement::Cut(Cut::new(
+            numbered_mu(Prd, "alpha", 0, cut("x", "alpha")),
+            consumer("alpha"),
+            nat(),
+        ));
+
+        let original = clause(nested_pattern(), body);
+        let mut max_id = 10;
+
+        let renamed = original.clone().uniquify(&mut max_id);
+
+        let expected_body = Statement::Cut(Cut::new(
+            numbered_mu(Prd, "alpha", 13, numbered_cut("x", 11, "alpha", 13)),
+            numbered_var(Cns, "alpha", 12),
+            nat(),
+        ));
+
+        assert_eq!(max_id, 13);
+        assert_eq!(
+            renamed.binder_context().bindings,
+            vec![
+                numbered_binding("x", Chirality::Prd, 11),
+                numbered_binding("alpha", Chirality::Cns, 12),
+            ],
+        );
+        assert_eq!(renamed.body.as_ref(), &expected_body);
+        assert_eq!(free_vars(&renamed), free_vars(&original));
+    }
+
+    #[test]
+    fn uniquify_visits_the_body_even_when_the_pattern_is_a_wildcard() {
+        let body = Statement::Cut(Cut::new(
+            numbered_mu(Prd, "alpha", 0, cut("z", "alpha")),
+            consumer("outside"),
+            nat(),
+        ));
+
+        let original = clause(wildcard(), body);
+        let mut max_id = 50;
+
+        let renamed = original.clone().uniquify(&mut max_id);
+
+        let expected_body = Statement::Cut(Cut::new(
+            numbered_mu(Prd, "alpha", 51, numbered_cut("z", 0, "alpha", 51)),
+            consumer("outside"),
+            nat(),
+        ));
+
+        assert_eq!(max_id, 51);
+        assert_eq!(renamed.pattern, original.pattern);
+        assert!(renamed.binder_context().bindings.is_empty());
+        assert_eq!(renamed.body.as_ref(), &expected_body);
+        assert_eq!(free_vars(&renamed), free_vars(&original));
+    }
+
+    #[test]
+    fn uniquify_shares_the_counter_but_keeps_clause_scopes_separate() {
+        let original = NestedXCase {
+            prdcns: Cns,
+            clauses: vec![
+                clause(producer_pattern("x"), cut("x", "alpha")),
+                clause(producer_pattern("x"), cut("x", "beta")),
+            ],
+            ty: nat(),
+        };
+
+        let mut max_id = 20;
+        let renamed = original.clone().uniquify(&mut max_id);
+
+        assert_eq!(max_id, 22);
+        assert_eq!(renamed.prdcns, original.prdcns);
+        assert_eq!(renamed.ty, original.ty);
+        assert_eq!(renamed.clauses.len(), 2);
+
+        assert_eq!(
+            renamed.clauses[0].binder_context().bindings,
+            vec![numbered_binding("x", Chirality::Prd, 21)],
+        );
+        assert_eq!(
+            renamed.clauses[1].binder_context().bindings,
+            vec![numbered_binding("x", Chirality::Prd, 22)],
+        );
+        assert_eq!(
+            renamed.clauses[0].body.as_ref(),
+            &numbered_cut("x", 21, "alpha", 0),
+        );
+        assert_eq!(
+            renamed.clauses[1].body.as_ref(),
+            &numbered_cut("x", 22, "beta", 0),
+        );
+        assert_eq!(free_vars(&renamed), free_vars(&original));
     }
 }
