@@ -3,8 +3,10 @@
 
 pub mod call;
 pub mod exit;
+pub mod ifc;
 pub mod literal;
 pub mod op;
+pub mod print;
 pub mod substitute;
 
 use axcut::syntax::Statement;
@@ -22,7 +24,8 @@ impl Translating for Statement {
             Statement::Exit(exit) => exit.translate(rho, state),
             Statement::Op(op) => op.translate(rho, state),
             Statement::Call(call) => call.translate(rho, state),
-            Statement::PrintI64(_) | Statement::IfC(_) => todo!("step 6"),
+            Statement::PrintI64(print) => print.translate(rho, state),
+            Statement::IfC(ifc) => ifc.translate(rho, state),
             Statement::Let(_) | Statement::Switch(_) => todo!("step 7"),
             Statement::Create(_) | Statement::Invoke(_) => todo!("step 8"),
             Statement::Unreachable(_) => todo!("step 9"),

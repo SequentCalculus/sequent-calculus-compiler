@@ -27,6 +27,16 @@ fn arith_exit() {
 }
 
 #[test]
+fn arith_print() {
+    check_golden("arith_print", axcut_examples::arith_print());
+}
+
+#[test]
 fn mini_exit() {
     check_golden("mini_exit", axcut_examples::mini_exit());
+}
+
+#[test]
+fn mini_print() {
+    check_golden("mini_print", axcut_examples::mini_print());
 }

@@ -2,7 +2,7 @@
 //! [mcode](mcode), together with the state threaded through the translation.
 
 use axcut::syntax::{Identifier, TypeDeclaration};
-use mcode::syntax::{Def, Fun, Label, Val, Variable};
+use mcode::syntax::{Def, Fun, Label, Statement, Val, Variable};
 
 use crate::names::Names;
 use crate::renaming::Renaming;
@@ -11,8 +11,9 @@ use std::collections::HashMap;
 
 /// This struct defines the state of the translation from linearized [AxCut](axcut) into
 /// [mcode](mcode). It consists of the type declarations, the name generator, the label of each
-/// top-level definition, the parameters of each label, and the labels, functions, and constant
-/// blocks emitted while translating the bodies.
+/// top-level definition, the label of the top-level definition currently translated, the
+/// parameters of each label, and the labels, functions, and constant blocks emitted while
+/// translating the bodies.
 pub struct TranslatingState<'a> {
     /// The type declarations of the AxCut program
     pub types: &'a [TypeDeclaration],
@@ -20,6 +21,9 @@ pub struct TranslatingState<'a> {
     pub names: Names,
     /// The mcode label of each top-level definition
     pub defines: HashMap<Identifier, Label>,
+    /// The mcode label of the top-level definition currently translated, which prefixes the
+    /// names of the labels emitted for its body
+    pub current_define: Label,
     /// The parameters of each mcode label, i.e., of each top-level definition and each emitted
     /// label
     pub label_parameters: HashMap<Label, Vec<Variable>>,
@@ -29,6 +33,43 @@ pub struct TranslatingState<'a> {
     pub funs: Vec<Fun>,
     /// The constant blocks emitted for the method tables of closures
     pub vals: Vec<Val>,
+}
+
+impl TranslatingState<'_> {
+    /// This function emits a label for a part of a body and returns the label. The label is
+    /// generated before the body is translated, and the label is placed before all labels emitted
+    /// while translating its body, so the labels appear in the order in which they are nested.
+    /// The annotation of the label consists of the free variables of its body, where a jump
+    /// needs the parameters of its target.
+    /// - `hint` is appended to the name of the current top-level definition to form the name of
+    ///   the label.
+    /// - `translate_body` translates the body of the label.
+    pub fn emit_def(
+        &mut self,
+        hint: &str,
+        translate_body: impl FnOnce(&mut Self) -> Statement,
+    ) -> Label {
+        let label = self
+            .names
+            .fresh_label(&format!("{}_{hint}", self.current_define.0));
+        let position = self.emitted_defs.len();
+        let body = translate_body(self);
+        let parameters: Vec<Variable> = body
+            .free_variables(&|target| self.label_parameters[target].clone())
+            .into_iter()
+            .collect();
+        self.label_parameters
+            .insert(label.clone(), parameters.clone());
+        self.emitted_defs.insert(
+            position,
+            Def {
+                label: label.clone(),
+                parameters,
+                body,
+            },
+        );
+        label
+    }
 }
 
 /// This trait provides a method for the translation from linearized [AxCut](axcut) into

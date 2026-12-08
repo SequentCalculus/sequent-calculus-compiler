@@ -20,6 +20,7 @@ pub fn translate_program(program: &Prog) -> Program {
         types: &program.types,
         names: Names::new(),
         defines: HashMap::new(),
+        current_define: Label(String::new()),
         label_parameters: HashMap::new(),
         emitted_defs: Vec::new(),
         funs: Vec::new(),
@@ -60,6 +61,7 @@ pub fn translate_program(program: &Prog) -> Program {
     let mut defs = Vec::with_capacity(program.defs.len());
     for ((def, label), parameters) in program.defs.iter().zip(labels).zip(parameters) {
         state.names.enter_definition(&parameters);
+        state.current_define = label.clone();
         let rho = Renaming::new(
             def.context
                 .vars()
