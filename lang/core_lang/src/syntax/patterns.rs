@@ -4,6 +4,9 @@
 //! Pattern vectors may contain both chiralities.
 //! Annotation access and binder collection do not perform type checking.
 
+use printer::tokens::UNDERSCORE;
+use printer::*;
+
 use crate::syntax::{
     Chi, Chirality, Cns, ContextBinding, ID, Prd, Ty, TypingContext, XVar, Xtor, fresh_identifier,
 };
@@ -152,6 +155,39 @@ impl Uniquify for AnyPattern {
         match self {
             AnyPattern::Producer(p) => AnyPattern::Producer(p.uniquify(max_id)),
             AnyPattern::Consumer(c) => AnyPattern::Consumer(c.uniquify(max_id)),
+        }
+    }
+}
+
+impl<C: Chi> Print for Pattern<C> {
+    fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        match self {
+            Pattern::XVar(xvar) => xvar.print(cfg, alloc),
+            Pattern::Wildcard { .. } => alloc.text(UNDERSCORE),
+            Pattern::Xtor(xtor) => {
+                let name = if xtor.prdcns.is_prd() {
+                    alloc.ctor(&xtor.name.print_to_string(Some(cfg)))
+                } else {
+                    alloc.dtor(&xtor.name.print_to_string(Some(cfg)))
+                };
+
+                let args = if xtor.args.is_empty() {
+                    alloc.nil()
+                } else {
+                    xtor.args.print(cfg, alloc).parens()
+                };
+
+                name.append(args.group())
+            }
+        }
+    }
+}
+
+impl Print for AnyPattern {
+    fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        match self {
+            AnyPattern::Producer(p) => p.print(cfg, alloc),
+            AnyPattern::Consumer(c) => c.print(cfg, alloc),
         }
     }
 }

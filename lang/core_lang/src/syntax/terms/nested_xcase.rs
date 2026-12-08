@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use printer::tokens::{CASE, FAT_ARROW, NEW};
+use printer::*;
+
 use crate::traits::{Subst, TypedFreeVars, Uniquify};
 
 use crate::syntax::{
@@ -188,6 +191,33 @@ impl<C: Chi> Uniquify for NestedXCase<C> {
         self.clauses = self.clauses.uniquify(max_id);
 
         self
+    }
+}
+
+impl Print for NestedClause {
+    fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        self.pattern
+            .print(cfg, alloc)
+            .append(alloc.space())
+            .append(FAT_ARROW)
+            .align()
+            .append(alloc.line())
+            .append(self.body.print(cfg, alloc).group())
+            .nest(cfg.indent)
+    }
+}
+
+impl<C: Chi> Print for NestedXCase<C> {
+    fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        let keyword = if self.prdcns.is_prd() {
+            alloc.keyword(NEW)
+        } else {
+            alloc.keyword(CASE)
+        };
+
+        keyword
+            .append(alloc.space())
+            .append(super::clause::print_clauses(&self.clauses, cfg, alloc))
     }
 }
 
