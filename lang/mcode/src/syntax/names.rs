@@ -55,7 +55,7 @@ impl Print for ConstantName {
 }
 
 /// The keywords of mcode. They cannot be used as names.
-pub const KEYWORDS: [&str; 28] = [
+pub const KEYWORDS: [&str; 31] = [
     "def",
     "fun",
     "val",
@@ -77,12 +77,14 @@ pub const KEYWORDS: [&str; 28] = [
     "mul",
     "div",
     "mod",
+    "sdiv",
+    "srem",
     "and",
+    "or",
     "xor",
     "equ",
     "sma",
     "gre",
-    // `slt` and `sgt` are internal extensions of the Rust parser of mcode
     "slt",
     "sgt",
 ];

@@ -17,17 +17,17 @@ struct Comparison {
 }
 
 /// This function returns how a comparison of AxCut is computed in mcode. The operators `equ`,
-/// `sma`, and `gre` compute `==`, `<`, and `>`, and `!=`, `>=`, `<=` are computed as their
-/// negations. The operands keep their order.
+/// `slt`, and `sgt` compute `==`, `<`, and `>`, and `!=`, `>=`, `<=` are computed as their
+/// negations. The operands keep their order. The comparisons are signed like in AxCut.
 /// - `sort` is the comparison of AxCut.
 fn comparison(sort: IfSort) -> Comparison {
     let (operator, negated) = match sort {
         IfSort::Equal => (Operator::Equ, false),
         IfSort::NotEqual => (Operator::Equ, true),
-        IfSort::Less => (Operator::Sma, false),
-        IfSort::GreaterOrEqual => (Operator::Sma, true),
-        IfSort::Greater => (Operator::Gre, false),
-        IfSort::LessOrEqual => (Operator::Gre, true),
+        IfSort::Less => (Operator::Slt, false),
+        IfSort::GreaterOrEqual => (Operator::Slt, true),
+        IfSort::Greater => (Operator::Sgt, false),
+        IfSort::LessOrEqual => (Operator::Sgt, true),
     };
     Comparison { operator, negated }
 }
@@ -38,8 +38,7 @@ impl Translating for IfC {
     /// This implementation computes the condition `c = o x y` as a word 0 or 1 and selects one
     /// of two fresh labels with `switch c(...)`. Both branches become the bodies of these labels
     /// and see all variables, because `switch` keeps them. Without a second variable the first
-    /// one is compared to the word 0. The comparisons are unsigned in mcode, so they differ from
-    /// AxCut for negative operands.
+    /// one is compared to the word 0.
     fn translate(&self, rho: Renaming, state: &mut TranslatingState) -> Self::Target {
         let fst: Expression = rho.lookup(&self.fst).clone().into();
         let snd: Expression = match &self.snd {
@@ -108,18 +107,18 @@ mod tests {
                 IfSort::NotEqual,
                 "c = equ x y\nswitch c(main_then, main_else)",
             ),
-            (IfSort::Less, "c = sma x y\nswitch c(main_else, main_then)"),
+            (IfSort::Less, "c = slt x y\nswitch c(main_else, main_then)"),
             (
                 IfSort::GreaterOrEqual,
-                "c = sma x y\nswitch c(main_then, main_else)",
+                "c = slt x y\nswitch c(main_then, main_else)",
             ),
             (
                 IfSort::Greater,
-                "c = gre x y\nswitch c(main_else, main_then)",
+                "c = sgt x y\nswitch c(main_else, main_then)",
             ),
             (
                 IfSort::LessOrEqual,
-                "c = gre x y\nswitch c(main_then, main_else)",
+                "c = sgt x y\nswitch c(main_then, main_else)",
             ),
         ];
         for (sort, expected) in cases {
@@ -132,7 +131,7 @@ mod tests {
     fn compare_to_zero() {
         assert_eq!(
             translate_if(IfSort::Greater, false),
-            "c = gre x 0\nswitch c(main_else, main_then)"
+            "c = sgt x 0\nswitch c(main_else, main_then)"
         );
     }
 }

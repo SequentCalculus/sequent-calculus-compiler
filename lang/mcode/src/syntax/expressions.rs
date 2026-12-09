@@ -52,7 +52,8 @@ impl From<Value> for Expression {
 }
 
 /// This enum defines the binary operators of mcode. All operators take two words and return a
-/// word. The comparison operators return 1 if the comparison holds and 0 otherwise.
+/// word. Some read the words as unsigned integers, others as two's complement integers. The
+/// comparison operators return 1 if the comparison holds and 0 otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Operator {
     /// Addition modulo 2^64, written `add`.
@@ -65,8 +66,16 @@ pub enum Operator {
     Div,
     /// Unsigned remainder, written `mod`. Division by zero is undefined behavior.
     Mod,
+    /// Signed division rounded toward zero, written `sdiv`. Division by zero and the minimum
+    /// divided by -1 are undefined behavior.
+    Sdiv,
+    /// Remainder of signed division with the sign of the dividend, written `srem`. Undefined in
+    /// the same cases as `sdiv`.
+    Srem,
     /// Bitwise and, written `and`.
     And,
+    /// Bitwise inclusive or, written `or`.
+    Or,
     /// Bitwise exclusive or, written `xor`.
     Xor,
     /// Equality, written `equ`.
@@ -75,6 +84,10 @@ pub enum Operator {
     Sma,
     /// Unsigned greater-than, written `gre`.
     Gre,
+    /// Signed less-than, written `slt`.
+    Slt,
+    /// Signed greater-than, written `sgt`.
+    Sgt,
 }
 
 impl Operator {
@@ -86,11 +99,16 @@ impl Operator {
             Operator::Mul => "mul",
             Operator::Div => "div",
             Operator::Mod => "mod",
+            Operator::Sdiv => "sdiv",
+            Operator::Srem => "srem",
             Operator::And => "and",
+            Operator::Or => "or",
             Operator::Xor => "xor",
             Operator::Equ => "equ",
             Operator::Sma => "sma",
             Operator::Gre => "gre",
+            Operator::Slt => "slt",
+            Operator::Sgt => "sgt",
         }
     }
 }
