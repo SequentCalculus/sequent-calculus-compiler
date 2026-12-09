@@ -72,7 +72,8 @@ impl EndToEndTest {
         let fail_msg = if result.stdout == expected_u8 {
             None
         } else {
-            let found_str = String::from_utf8(result.stdout.clone()).unwrap_or(format!("{:?}", result));
+            let found_str =
+                String::from_utf8(result.stdout.clone()).unwrap_or(format!("{:?}", result));
             Some(format!(
                 "Test {} did not give expected result: expected {:?}, got {:?}. Stderr: {:?}, Status: {:?}",
                 self.name, self.config.expected, found_str, result.stderr, result.status
