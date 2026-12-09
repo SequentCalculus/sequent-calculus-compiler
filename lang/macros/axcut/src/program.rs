@@ -7,7 +7,7 @@ pub fn prog(input: TokenStream) -> TokenStream {
     let args = parse_args(
         input.into(),
         ["Definitions", "Type Declarations", "Max Used Identifier Id"],
-        &[(2, parse_str("0").unwrap())],
+        &[(1, parse_str("[]").unwrap()), (2, parse_str("0").unwrap())],
     );
     let defs = expr_to_array(&args[0], 0);
     let types = expr_to_array(&args[1], 1);
