@@ -476,8 +476,16 @@ fn rem(target: Register, source_1: Register, source_2: Register, instructions: &
     }
 }
 
+/// This function returns a scratch register that is different from `register`, so that a spilled
+/// operand can be loaded without overwriting another operand that is already in a register. This
+/// matters because callers may pass a scratch register as an operand.
+fn scratch_avoiding(register: Register) -> Register {
+    if register == TEMP { TEMP2 } else { TEMP }
+}
+
 /// This function generates code for arithmetic operations. It distinguishes between register
-/// operands and operands in spill positions.
+/// operands and operands in spill positions. A spilled source is loaded into a scratch register
+/// that differs from the other source, so one source may be the scratch register [`TEMP`].
 /// - `op` is the operation to perform on register operands.
 /// - `target_temporary` is the temporary for the result.
 /// - `source_temporary_1` is the first source temporary.
@@ -490,86 +498,55 @@ fn op(
     source_temporary_2: Temporary,
     instructions: &mut Vec<Code>,
 ) {
-    match target_temporary {
-        Temporary::Register(target_register) => match (source_temporary_1, source_temporary_2) {
-            (Temporary::Register(source_register_1), Temporary::Register(source_register_2)) => {
-                op(
-                    target_register,
-                    source_register_1,
-                    source_register_2,
-                    instructions,
-                );
-            }
-            (Temporary::Register(source_register_1), Temporary::Spill(source_position_2)) => {
-                instructions.push(Code::LDR(
-                    TEMP,
-                    Register::SP,
-                    stack_offset(source_position_2),
-                ));
-                op(target_register, source_register_1, TEMP, instructions);
-            }
-            (Temporary::Spill(source_position_1), Temporary::Register(source_register_2)) => {
-                instructions.push(Code::LDR(
-                    TEMP,
-                    Register::SP,
-                    stack_offset(source_position_1),
-                ));
-                op(target_register, TEMP, source_register_2, instructions);
-            }
-            (Temporary::Spill(source_position_1), Temporary::Spill(source_position_2)) => {
-                instructions.push(Code::LDR(
-                    TEMP,
-                    Register::SP,
-                    stack_offset(source_position_1),
-                ));
-                instructions.push(Code::LDR(
-                    TEMP2,
-                    Register::SP,
-                    stack_offset(source_position_2),
-                ));
-                op(target_register, TEMP, TEMP2, instructions);
-            }
-        },
-        Temporary::Spill(target_position) => {
-            match (source_temporary_1, source_temporary_2) {
-                (
-                    Temporary::Register(source_register_1),
-                    Temporary::Register(source_register_2),
-                ) => {
-                    op(TEMP, source_register_1, source_register_2, instructions);
-                }
-                (Temporary::Register(source_register_1), Temporary::Spill(source_position_2)) => {
-                    instructions.push(Code::LDR(
-                        TEMP,
-                        Register::SP,
-                        stack_offset(source_position_2),
-                    ));
-                    op(TEMP, source_register_1, TEMP, instructions);
-                }
-                (Temporary::Spill(source_position_1), Temporary::Register(source_register_2)) => {
-                    instructions.push(Code::LDR(
-                        TEMP,
-                        Register::SP,
-                        stack_offset(source_position_1),
-                    ));
-                    op(TEMP, TEMP, source_register_2, instructions);
-                }
-                (Temporary::Spill(source_position_1), Temporary::Spill(source_position_2)) => {
-                    instructions.push(Code::LDR(
-                        TEMP,
-                        Register::SP,
-                        stack_offset(source_position_1),
-                    ));
-                    instructions.push(Code::LDR(
-                        TEMP2,
-                        Register::SP,
-                        stack_offset(source_position_2),
-                    ));
-                    op(TEMP, TEMP, TEMP2, instructions);
-                }
-            }
-            instructions.push(Code::STR(TEMP, Register::SP, stack_offset(target_position)));
+    let (target_register, spill_target) = match target_temporary {
+        Temporary::Register(target_register) => (target_register, None),
+        Temporary::Spill(target_position) => (TEMP, Some(target_position)),
+    };
+
+    match (source_temporary_1, source_temporary_2) {
+        (Temporary::Register(source_register_1), Temporary::Register(source_register_2)) => {
+            op(
+                target_register,
+                source_register_1,
+                source_register_2,
+                instructions,
+            );
         }
+        (Temporary::Register(source_register_1), Temporary::Spill(source_position_2)) => {
+            let scratch = scratch_avoiding(source_register_1);
+            instructions.push(Code::LDR(
+                scratch,
+                Register::SP,
+                stack_offset(source_position_2),
+            ));
+            op(target_register, source_register_1, scratch, instructions);
+        }
+        (Temporary::Spill(source_position_1), Temporary::Register(source_register_2)) => {
+            let scratch = scratch_avoiding(source_register_2);
+            instructions.push(Code::LDR(
+                scratch,
+                Register::SP,
+                stack_offset(source_position_1),
+            ));
+            op(target_register, scratch, source_register_2, instructions);
+        }
+        (Temporary::Spill(source_position_1), Temporary::Spill(source_position_2)) => {
+            instructions.push(Code::LDR(
+                TEMP,
+                Register::SP,
+                stack_offset(source_position_1),
+            ));
+            instructions.push(Code::LDR(
+                TEMP2,
+                Register::SP,
+                stack_offset(source_position_2),
+            ));
+            op(target_register, TEMP, TEMP2, instructions);
+        }
+    }
+
+    if let Some(target_position) = spill_target {
+        instructions.push(Code::STR(TEMP, Register::SP, stack_offset(target_position)));
     }
 }
 
@@ -1101,5 +1078,27 @@ impl Instructions<Code, Temporary, Immediate> for Backend {
 
     fn unreachable(instructions: &mut Vec<Code>) {
         instructions.push(Code::UDF);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Code, add, op};
+    use crate::config::{Register, Spill, TEMP, Temporary};
+
+    /// Regression test: loading a spilled operand must not overwrite a `TEMP` operand, as happened
+    /// for the jump target `TEMP := TEMP + tag` of a `switch` with a spilled tag.
+    #[test]
+    fn spilled_operand_does_not_overwrite_temp() {
+        let (temp, spill) = (Temporary::Register(TEMP), Temporary::Spill(Spill(5)));
+        for (source_1, source_2) in [(temp, spill), (spill, temp)] {
+            let mut instructions = Vec::new();
+            op(add, temp, source_1, source_2, &mut instructions);
+            let [Code::LDR(scratch, Register::SP, _), Code::ADD(_, a, b)] = instructions[..] else {
+                panic!("unexpected instructions: {instructions:?}");
+            };
+            assert_ne!(scratch, TEMP);
+            assert!((a, b) == (TEMP, scratch) || (a, b) == (scratch, TEMP));
+        }
     }
 }
