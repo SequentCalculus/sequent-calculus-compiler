@@ -15,4 +15,10 @@ pub enum DriverError {
     #[error("Unable to find binary {bin_name}")]
     #[diagnostic(code("D-001"))]
     BinaryNotFound { bin_name: String },
+    #[error("Core pattern compilation failed: {0:?}")]
+    #[diagnostic(code("D-002"))]
+    PatternCompilationError(core_lang::pattern_typing::PatternError),
+    #[error("Flat Core type checking failed: {0:?}")]
+    #[diagnostic(code("D-003"))]
+    CoreTypingError(core_lang::typing::TypingError),
 }

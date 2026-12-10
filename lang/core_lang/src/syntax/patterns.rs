@@ -4,7 +4,13 @@
 //! Pattern vectors may contain both chiralities.
 //! Annotation access and binder collection do not perform type checking.
 
-use crate::syntax::{Chi, Chirality, Cns, ContextBinding, Prd, Ty, TypingContext, XVar, Xtor};
+use printer::tokens::UNDERSCORE;
+use printer::*;
+
+use crate::syntax::{
+    Chi, Chirality, Cns, ContextBinding, ID, Prd, Ty, TypingContext, XVar, Xtor, fresh_identifier,
+};
+use crate::traits::Uniquify;
 
 /// A nested pattern whose outer chirality is determined by `C`.
 ///
@@ -122,6 +128,68 @@ pub fn subject_typing(context: &TypingContext) -> SubjectTyping {
     }
 
     res
+}
+
+impl<C: Chi> Uniquify for Pattern<C> {
+    fn uniquify(self, max_id: &mut ID) -> Self {
+        match self {
+            Pattern::XVar(mut xvar) => {
+                if xvar.var.id == 0 {
+                    xvar.var = fresh_identifier(max_id, &xvar.var.name);
+                }
+
+                Pattern::XVar(xvar)
+            }
+            Pattern::Wildcard { chi, ty } => Pattern::Wildcard { chi, ty },
+            Pattern::Xtor(mut xtor) => {
+                xtor.args = xtor.args.uniquify(max_id);
+
+                Pattern::Xtor(xtor)
+            }
+        }
+    }
+}
+
+impl Uniquify for AnyPattern {
+    fn uniquify(self, max_id: &mut ID) -> Self {
+        match self {
+            AnyPattern::Producer(p) => AnyPattern::Producer(p.uniquify(max_id)),
+            AnyPattern::Consumer(c) => AnyPattern::Consumer(c.uniquify(max_id)),
+        }
+    }
+}
+
+impl<C: Chi> Print for Pattern<C> {
+    fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        match self {
+            Pattern::XVar(xvar) => xvar.print(cfg, alloc),
+            Pattern::Wildcard { .. } => alloc.text(UNDERSCORE),
+            Pattern::Xtor(xtor) => {
+                let name = if xtor.prdcns.is_prd() {
+                    alloc.ctor(&xtor.name.print_to_string(Some(cfg)))
+                } else {
+                    alloc.dtor(&xtor.name.print_to_string(Some(cfg)))
+                };
+
+                let args = if xtor.args.is_empty() {
+                    alloc.nil()
+                } else {
+                    xtor.args.print(cfg, alloc).parens()
+                };
+
+                name.append(args.group())
+            }
+        }
+    }
+}
+
+impl Print for AnyPattern {
+    fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
+        match self {
+            AnyPattern::Producer(p) => p.print(cfg, alloc),
+            AnyPattern::Consumer(c) => c.print(cfg, alloc),
+        }
+    }
 }
 
 #[cfg(test)]

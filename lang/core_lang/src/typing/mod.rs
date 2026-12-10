@@ -65,6 +65,8 @@ pub enum TypingError {
     TypeNotFound { name: Identifier },
     /// More than one top-level definition has the same identifier.
     DuplicateDefinition { name: Identifier },
+    /// A nested match reached the checker for flat Core.
+    NestedMatchNotCompiled,
 }
 
 /// Wraps pattern errors so they can propagate through Core checking with '?'.
@@ -83,6 +85,7 @@ fn term_chirality<C: Chi>(term: &Term<C>) -> Chirality {
         Term::Mu(mu) => &mu.prdcns,
         Term::Xtor(xtor) => &xtor.prdcns,
         Term::XCase(xcase) => &xcase.prdcns,
+        Term::NestedXCase(xcase) => &xcase.prdcns,
         Term::Literal(_) => return Chirality::Prd,
         Term::Op(_) => return Chirality::Prd,
     };
@@ -397,6 +400,7 @@ fn check_term<C: Chi>(
             check_arguments(&xtor.args, &omega, context, signature)
         }
         Term::XCase(xcase) => check_flat_xcase(xcase, context, signature),
+        Term::NestedXCase(_) => Err(TypingError::NestedMatchNotCompiled),
         // Literal types are fixed to I64 - the outer annotation check is sufficient.
         Term::Literal(_) => Ok(()),
         Term::Op(op) => {
