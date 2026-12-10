@@ -217,8 +217,11 @@ impl Driver {
             return Ok(res.clone());
         }
 
-        let compiled = self.compiled(path)?;
-        let focused = compiled.focus();
+        let uniquified = self.uniquified(path)?;
+        let flat = core_lang::pattern_compilation::traverse::compile_program(uniquified)
+            .map_err(DriverError::PatternCompilationError)?;
+        core_lang::typing::check_program(&flat).map_err(DriverError::CoreTypingError)?;
+        let focused = flat.focus();
         self.focused.insert(path.clone(), focused.clone());
         Ok(focused)
     }
@@ -501,4 +504,182 @@ pub fn generate_io_runtime() -> PathBuf {
     }
 
     filepath
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{path::PathBuf, rc::Rc};
+
+    use core_lang::{
+        pattern_typing::PatternError,
+        syntax::{
+            AnyPattern, Arguments, Chirality, Cns, ContextBinding, CtorSig, Cut, Data,
+            DataDeclaration, Def, Exit, Identifier, Literal, NestedClause, NestedXCase, Pattern,
+            Prd, Prog, Statement, Term, Ty, TypingContext, XVar, Xtor,
+        },
+        typing::TypingError,
+    };
+
+    use super::{Driver, DriverError};
+
+    fn id(name: &str) -> Identifier {
+        Identifier::new(name.to_string())
+    }
+
+    fn exit(code: i64) -> Statement {
+        Statement::Exit(Exit {
+            arg: Rc::new(Term::Literal(Literal { lit: code })),
+            ty: Ty::I64,
+        })
+    }
+
+    fn program(body: Statement) -> Prog {
+        Prog {
+            defs: vec![Def {
+                name: id("main"),
+                context: TypingContext::default(),
+                body,
+            }],
+            data_types: vec![],
+            codata_types: vec![],
+            max_id: 0,
+        }
+    }
+
+    // Matches Succ(Zero) first and uses a wildcard as the fallback.
+    fn nested_program() -> Prog {
+        let nat = Ty::Decl(id("Nat"));
+
+        let zero_pattern = AnyPattern::Producer(Pattern::Xtor(Xtor {
+            prdcns: Prd,
+            name: id("Zero"),
+            args: vec![],
+            ty: nat.clone(),
+        }));
+
+        let consumer = Term::NestedXCase(NestedXCase {
+            prdcns: Cns,
+            clauses: vec![
+                NestedClause {
+                    pattern: AnyPattern::Producer(Pattern::Xtor(Xtor {
+                        prdcns: Prd,
+                        name: id("Succ"),
+                        args: vec![zero_pattern],
+                        ty: nat.clone(),
+                    })),
+                    body: Rc::new(exit(0)),
+                },
+                NestedClause {
+                    pattern: AnyPattern::Producer(Pattern::Wildcard {
+                        chi: Prd,
+                        ty: nat.clone(),
+                    }),
+                    body: Rc::new(exit(1)),
+                },
+            ],
+            ty: nat.clone(),
+        });
+
+        let producer = Term::Xtor(Xtor {
+            prdcns: Prd,
+            name: id("Zero"),
+            args: Arguments::default(),
+            ty: nat.clone(),
+        });
+
+        let mut result = program(Statement::Cut(Cut::new(producer, consumer, nat.clone())));
+
+        result.data_types.push(DataDeclaration {
+            dat: Data,
+            name: id("Nat"),
+            xtors: vec![
+                CtorSig {
+                    xtor: Data,
+                    name: id("Zero"),
+                    args: TypingContext::default(),
+                },
+                CtorSig {
+                    xtor: Data,
+                    name: id("Succ"),
+                    args: TypingContext {
+                        bindings: vec![ContextBinding {
+                            var: id("pred"),
+                            chi: Chirality::Prd,
+                            ty: nat,
+                        }],
+                    },
+                },
+            ],
+        });
+
+        result
+    }
+
+    #[test]
+    fn focused_lowers_nested_matches_before_focusing() {
+        let path = PathBuf::from("driver-nested.sc");
+        let mut driver = Driver::new();
+        driver.compiled.insert(path.clone(), nested_program());
+
+        let focused = driver
+            .focused(&path)
+            .expect("Nested matches must be lowered");
+
+        // The mixed column emits a top-level fallback handler.
+        assert_eq!(focused.defs.len(), 2);
+        assert!(driver.focused.contains_key(&path));
+    }
+
+    #[test]
+    fn focused_reports_pattern_compilation_errors() {
+        let path = PathBuf::from("driver-missing-declaration.sc");
+        let mut source = nested_program();
+
+        // Intentionally invalidate the declaration environment.
+        source.data_types.clear();
+
+        let mut driver = Driver::new();
+        driver.compiled.insert(path.clone(), source);
+
+        let result = driver.focused(&path);
+
+        assert!(matches!(
+            result,
+            Err(DriverError::PatternCompilationError(
+                PatternError::ExpectedDataType { found }
+            )) if found == Ty::Decl(id("Nat"))
+        ));
+
+        // Failed compilation must not populate the focused cache.
+        assert!(!driver.focused.contains_key(&path));
+    }
+
+    #[test]
+    fn focused_reports_flat_core_typing_errors() {
+        let path = PathBuf::from("driver-unbound-variable.sc");
+
+        let body = Statement::Exit(Exit {
+            arg: Rc::new(Term::XVar(XVar {
+                prdcns: Prd,
+                var: id("missing"),
+                ty: Ty::I64,
+            })),
+            ty: Ty::I64,
+        });
+
+        let mut driver = Driver::new();
+        driver.compiled.insert(path.clone(), program(body));
+
+        let result = driver.focused(&path);
+
+        assert!(matches!(
+            result,
+            Err(DriverError::CoreTypingError(
+                TypingError::UnboundBinder { name }
+            )) if name == id("missing")
+        ));
+
+        // Ill-typed output must not reach the focused cache.
+        assert!(!driver.focused.contains_key(&path));
+    }
 }
