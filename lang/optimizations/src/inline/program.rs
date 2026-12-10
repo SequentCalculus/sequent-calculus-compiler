@@ -53,7 +53,7 @@ pub fn inline_bfs(prog: &mut Prog, dont_inline: &HashSet<Identifier>, max_size: 
             }
         }
 
-        (defs, max_id)
+        ((), defs, max_id)
     });
 }
 
