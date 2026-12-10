@@ -6,3 +6,4 @@ pub mod irrefutable;
 pub mod matrix;
 pub mod specialize;
 pub mod state;
+pub mod traverse;
