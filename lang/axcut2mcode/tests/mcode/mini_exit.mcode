@@ -2,11 +2,11 @@ def main[] =
     jump l
 
 def l[] =
-    let x = 1
-    let y = 9
-    let y = x, x = y
+    let x_1 = 1
+    let y_2 = 9
+    let y_3 = x_1, x_4 = y_2
     jump j
 
-def j[y, x] =
-    z = add x y
-    extern exit(z)
+def j[y_3, x_4] =
+    z_5 = add x_4 y_3
+    extern exit(z_5)

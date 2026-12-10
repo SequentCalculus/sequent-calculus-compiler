@@ -3,29 +3,30 @@
 use axcut::syntax::statements::Let;
 use mcode::syntax::{Statement, Value};
 
+use crate::context::Context;
 use crate::layout;
-use crate::renaming::Renaming;
+use crate::names::variable;
 use crate::translating::{Translating, TranslatingState};
 
 impl Translating for Let {
     type Target = Statement;
 
     /// This implementation allocates a block holding the tag of the xtor and the arguments, and
-    /// binds a fresh variable to it. The tag is the position of the xtor in its type declaration.
-    /// The arguments at the end of the context are replaced by the new variable.
-    fn translate(&self, mut rho: Renaming, state: &mut TranslatingState) -> Self::Target {
-        let fields = rho.pop_tail(&self.args.vars());
+    /// binds the variable to it. The tag is the position of the xtor in its type declaration.
+    /// The arguments at the end of the context are replaced by the variable.
+    fn translate(&self, mut context: Context, state: &mut TranslatingState) -> Self::Target {
+        let fields = context.pop_tail(&self.args.vars());
         let tag = self
             .ty
             .lookup_type_declaration(state.types)
             .xtor_position(&self.tag);
-        let target = state.names.fresh_variable(&self.var.name);
-        rho.push(self.var.clone(), target.clone());
+        let target = variable(&self.var);
+        context.push(self.var.clone());
         layout::build_block(
             target,
             Value::Word(tag as u64).into(),
             fields,
-            self.next.translate(rho, state),
+            self.next.translate(context, state),
         )
     }
 }
@@ -71,7 +72,9 @@ mod tests {
         assert_eq!(program.check(), Ok(()));
         assert_eq!(
             program.defs[0].body.print_to_string(None),
-            "ws = new 1\nset ws 0 0\nzs = new 3\nset zs 0 1\nset zs 1 x\nset zs 2 ws\nlet r = 0\nextern exit(r)"
+            "ws_2 = new 1\nset ws_2 0 0\nzs_3 = new 3\nset zs_3 0 1\n\
+             set zs_3 1 x_1\nset zs_3 2 ws_2\n\
+             let r_4 = 0\nextern exit(r_4)"
         );
     }
 }

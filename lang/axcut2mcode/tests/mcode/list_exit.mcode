@@ -1,29 +1,29 @@
 def main[] =
-    ws = new 1
-    set ws 0 0
-    let z = 5
-    zs = new 3
-    set zs 0 1
-    set zs 1 ws
-    set zs 2 z
-    let y = 7
-    ys = new 3
-    set ys 0 1
-    set ys 1 zs
-    set ys 2 y
-    let x = 9
-    xs = new 3
-    set xs 0 1
-    set xs 1 ys
-    set xs 2 x
-    t = get xs 0
-    switch t(main_Nil, main_Cons)
+    ws_1 = new 1
+    set ws_1 0 0
+    let z_2 = 5
+    zs_3 = new 3
+    set zs_3 0 1
+    set zs_3 1 ws_1
+    set zs_3 2 z_2
+    let y_4 = 7
+    ys_5 = new 3
+    set ys_5 0 1
+    set ys_5 1 zs_3
+    set ys_5 2 y_4
+    let x_6 = 9
+    xs_7 = new 3
+    set xs_7 0 1
+    set xs_7 1 ys_5
+    set xs_7 2 x_6
+    t_12 = get xs_7 0
+    switch t_12(main_Nil, main_Cons)
 
 def main_Nil[] =
-    let err = 18446744073709551615
-    extern exit(err)
+    let err_8 = 18446744073709551615
+    extern exit(err_8)
 
-def main_Cons[xs] =
-    as = get xs 1
-    a = get xs 2
-    extern exit(a)
+def main_Cons[xs_7] =
+    as_9 = get xs_7 1
+    a_10 = get xs_7 2
+    extern exit(a_10)

@@ -2,15 +2,15 @@ def main[] =
     jump l
 
 def l[] =
-    let x = 1
-    let y = 9
-    let y = x, x = y
+    let x_1 = 1
+    let y_2 = 9
+    let y_3 = x_1, x_4 = y_2
     jump j
 
-def j[y, x] =
-    z = add x y
-    extern output(z, 1, () -> j_print)
+def j[y_3, x_4] =
+    z_5 = add x_4 y_3
+    extern output(z_5, 1, () -> j_print)
 
 def j_print[] =
-    let ret = 0
-    extern exit(ret)
+    let ret_6 = 0
+    extern exit(ret_6)

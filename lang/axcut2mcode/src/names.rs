@@ -1,26 +1,34 @@
-//! This module generates the names of the mcode program. Every name is derived from a hint, which
-//! is usually the name of an AxCut identifier. The hint is used unchanged if it is still free and
-//! is otherwise extended by the first free suffix `_2`, `_3`, and so on.
+//! This module generates the names of the mcode program. An AxCut variable is held by the mcode
+//! variable made of its name and its id, like `x_3`, which is unique, because the ids of the
+//! variables of a program are unique. The auxiliary variables, which hold intermediate values like
+//! the tag of a block, get fresh ids beyond those of the program, so they never have the name of
+//! a variable of the program.
 //!
-//! Labels, functions, and constant blocks are unique in the whole program. Variables are only
-//! unique within one top-level definition of AxCut, together with the labels extracted from it,
-//! which reuse its variables. Jumps between top-level definitions pass all values via the
-//! parameters, so variables can be reused across them. The same holds for the functions emitted
-//! for the clauses of closures, which start with no variables but their parameters, so each of
-//! them has its own scope. Variables never have the name of a label, function, or constant block,
-//! because a name in an expression is resolved to a function or constant block first.
+//! Labels, functions, and constant blocks are derived from a hint, which is usually the name of an
+//! AxCut identifier. The hint is used unchanged if it is still free and is otherwise extended by
+//! the first free suffix `_2`, `_3`, and so on. They are unique in the whole program. Variables
+//! never have the name of a label, function, or constant block, because a name in an expression is
+//! resolved to a function or constant block first.
 
+use axcut::syntax::names::fresh_identifier;
+use axcut::syntax::{ID, Identifier};
 use mcode::syntax::names::KEYWORDS;
 use mcode::syntax::{ConstantName, FunctionName, Label, Variable};
 
 use std::collections::HashSet;
 
-/// This struct holds the variables of an enclosing scope while the variables of a function are
-/// generated, see [`Names::enter_function`].
-#[derive(Debug)]
-pub struct Scope {
-    /// The variables of the enclosing scope
-    variables: HashSet<String>,
+/// This function returns the mcode variable holding an AxCut variable. Its name consists of the
+/// sanitized name and the id of the variable, like `x_3`. The id follows the last `_` and the ids
+/// of the variables of a program are unique, so different variables get different names, and no
+/// name is a keyword.
+/// - `var` is the AxCut variable.
+///
+/// # Panics
+///
+/// A panic is caused if the id of the variable is 0, which means that it is not unique.
+pub fn variable(var: &Identifier) -> Variable {
+    assert_ne!(var.id, 0, "variable {} has no unique id", var.name);
+    Variable(format!("{}_{}", sanitize(&var.name), var.id))
 }
 
 /// This struct keeps track of the names given out so far.
@@ -28,60 +36,42 @@ pub struct Scope {
 pub struct Names {
     /// The labels, functions, and constant blocks, as well as the keywords of mcode
     global: HashSet<String>,
-    /// The variables of all top-level definitions so far
-    all_variables: HashSet<String>,
-    /// The variables of the current top-level definition
-    local_variables: HashSet<String>,
-}
-
-impl Default for Names {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// The variables of the program and the auxiliary variables given out so far
+    variables: HashSet<String>,
+    /// The highest id of a variable so far
+    max_id: ID,
 }
 
 impl Names {
-    /// This function creates a generator in which only the keywords of mcode are taken.
-    pub fn new() -> Names {
-        Names {
+    /// This function creates a generator in which the keywords of mcode and the variables of the
+    /// program are taken.
+    /// - `variables` are the variables of the AxCut program.
+    /// - `max_id` is the highest id of the AxCut program.
+    pub fn new<'a>(variables: impl IntoIterator<Item = &'a Identifier>, max_id: ID) -> Names {
+        let mut names = Names {
             global: KEYWORDS.iter().map(|keyword| keyword.to_string()).collect(),
-            all_variables: HashSet::new(),
-            local_variables: HashSet::new(),
+            variables: HashSet::new(),
+            max_id,
+        };
+        for var in variables {
+            names.max_id = names.max_id.max(var.id);
+            names.variables.insert(variable(var).0);
         }
+        names
     }
 
-    /// This function starts a new top-level definition, in which the given variables are taken.
-    /// - `parameters` are the parameters of the top-level definition.
-    pub fn enter_definition(&mut self, parameters: &[Variable]) {
-        self.local_variables = parameters
-            .iter()
-            .map(|parameter| parameter.0.clone())
-            .collect();
-    }
-
-    /// This function starts the scope of a function emitted for a clause of a closure, in which
-    /// no variable is taken yet, and returns the enclosing scope.
-    pub fn enter_function(&mut self) -> Scope {
-        Scope {
-            variables: std::mem::take(&mut self.local_variables),
-        }
-    }
-
-    /// This function returns to the enclosing scope after the scope of a function.
-    /// - `outer` is the enclosing scope returned by [`Names::enter_function`].
-    pub fn leave_function(&mut self, outer: Scope) {
-        self.local_variables = outer.variables;
-    }
-
-    /// This function generates a fresh variable in the current scope.
+    /// This function generates a fresh auxiliary variable. It gets an id beyond those of the
+    /// program, like `t_27`, and the next one if the name is taken by a label, function, or
+    /// constant block.
     /// - `hint` is the name the variable should preferably have.
     pub fn fresh_variable(&mut self, hint: &str) -> Variable {
-        let name = first_free(hint, |candidate| {
-            self.global.contains(candidate) || self.local_variables.contains(candidate)
-        });
-        self.local_variables.insert(name.clone());
-        self.all_variables.insert(name.clone());
-        Variable(name)
+        loop {
+            let candidate = variable(&fresh_identifier(&mut self.max_id, hint));
+            if !self.global.contains(&candidate.0) {
+                self.variables.insert(candidate.0.clone());
+                return candidate;
+            }
+        }
     }
 
     /// This function generates a fresh label.
@@ -107,7 +97,7 @@ impl Names {
     /// - `hint` is the name that should preferably be used.
     fn fresh_global(&mut self, hint: &str) -> String {
         let name = first_free(hint, |candidate| {
-            self.global.contains(candidate) || self.all_variables.contains(candidate)
+            self.global.contains(candidate) || self.variables.contains(candidate)
         });
         self.global.insert(name.clone());
         name
@@ -160,28 +150,21 @@ pub fn sanitize(hint: &str) -> String {
 mod tests {
     use super::*;
 
-    /// This test checks that names from monomorphization keep their numbers, that keywords and
-    /// taken names get a suffix, that variables of different top-level definitions and of a
-    /// function and its enclosing scope may share a name, and that labels never share a name with
-    /// a variable.
     #[test]
     fn fresh_names() {
-        let mut names = Names::new();
+        let x = Identifier {
+            name: "x".to_string(),
+            id: 1,
+        };
+        assert_eq!(variable(&x).0, "x_1");
+
+        let mut names = Names::new([&x], 2);
         assert_eq!(names.fresh_label("map[i64, i64]").0, "map_i64_i64");
         assert_eq!(names.fresh_label("Box#1").0, "Box__1");
-
-        names.enter_definition(&[]);
-        assert_eq!(names.fresh_variable("x").0, "x");
-        assert_eq!(names.fresh_variable("x").0, "x_2");
-        assert_eq!(names.fresh_variable("new").0, "new_2");
-
-        names.enter_definition(&[]);
-        assert_eq!(names.fresh_variable("x").0, "x");
-        let outer = names.enter_function();
-        assert_eq!(names.fresh_variable("x").0, "x");
-        names.leave_function(outer);
-        assert_eq!(names.fresh_variable("x").0, "x_2");
-        assert_eq!(names.fresh_label("x").0, "x_3");
-        assert_eq!(names.fresh_variable("x_3").0, "x_3_2");
+        assert_eq!(names.fresh_label("new").0, "new_2");
+        assert_eq!(names.fresh_label("x_1").0, "x_1_2");
+        assert_eq!(names.fresh_constant("t_3").0, "t_3");
+        assert_eq!(names.fresh_variable("t").0, "t_4");
+        assert_eq!(names.fresh_function("t_4").0, "t_4_2");
     }
 }

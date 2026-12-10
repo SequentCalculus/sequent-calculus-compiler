@@ -4,7 +4,7 @@ use axcut::syntax::statements::IfC;
 use axcut::syntax::statements::ifc::IfSort;
 use mcode::syntax::{Expression, Operator, Statement, Value};
 
-use crate::renaming::Renaming;
+use crate::context::Context;
 use crate::translating::{Translating, TranslatingState};
 
 /// This struct describes how a comparison of AxCut is computed in mcode. The condition is either
@@ -39,15 +39,16 @@ impl Translating for IfC {
     /// of two fresh labels with `switch c(...)`. Both branches become the bodies of these labels
     /// and see all variables, because `switch` keeps them. Without a second variable the first
     /// one is compared to the word 0.
-    fn translate(&self, rho: Renaming, state: &mut TranslatingState) -> Self::Target {
-        let fst: Expression = rho.lookup(&self.fst).clone().into();
+    fn translate(&self, context: Context, state: &mut TranslatingState) -> Self::Target {
+        let fst: Expression = context.lookup(&self.fst).into();
         let snd: Expression = match &self.snd {
-            Some(snd) => rho.lookup(snd).clone().into(),
+            Some(snd) => context.lookup(snd).into(),
             None => Value::Word(0).into(),
         };
         let condition = state.names.fresh_variable("c");
-        let then_label = state.emit_def("then", |state| self.thenc.translate(rho.clone(), state));
-        let else_label = state.emit_def("else", |state| self.elsec.translate(rho, state));
+        let then_label =
+            state.emit_def("then", |state| self.thenc.translate(context.clone(), state));
+        let else_label = state.emit_def("else", |state| self.elsec.translate(context, state));
 
         let comparison = comparison(self.sort);
         // the word 1 selects the second label
@@ -102,23 +103,29 @@ mod tests {
     #[test]
     fn comparisons() {
         let cases = [
-            (IfSort::Equal, "c = equ x y\nswitch c(main_else, main_then)"),
+            (
+                IfSort::Equal,
+                "c_3 = equ x_1 y_2\nswitch c_3(main_else, main_then)",
+            ),
             (
                 IfSort::NotEqual,
-                "c = equ x y\nswitch c(main_then, main_else)",
+                "c_3 = equ x_1 y_2\nswitch c_3(main_then, main_else)",
             ),
-            (IfSort::Less, "c = slt x y\nswitch c(main_else, main_then)"),
+            (
+                IfSort::Less,
+                "c_3 = slt x_1 y_2\nswitch c_3(main_else, main_then)",
+            ),
             (
                 IfSort::GreaterOrEqual,
-                "c = slt x y\nswitch c(main_then, main_else)",
+                "c_3 = slt x_1 y_2\nswitch c_3(main_then, main_else)",
             ),
             (
                 IfSort::Greater,
-                "c = sgt x y\nswitch c(main_else, main_then)",
+                "c_3 = sgt x_1 y_2\nswitch c_3(main_else, main_then)",
             ),
             (
                 IfSort::LessOrEqual,
-                "c = sgt x y\nswitch c(main_then, main_else)",
+                "c_3 = sgt x_1 y_2\nswitch c_3(main_then, main_else)",
             ),
         ];
         for (sort, expected) in cases {
@@ -131,7 +138,7 @@ mod tests {
     fn compare_to_zero() {
         assert_eq!(
             translate_if(IfSort::Greater, false),
-            "c = sgt x 0\nswitch c(main_else, main_then)"
+            "c_3 = sgt x_1 0\nswitch c_3(main_else, main_then)"
         );
     }
 }

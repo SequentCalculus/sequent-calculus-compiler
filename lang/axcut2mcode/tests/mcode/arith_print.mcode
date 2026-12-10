@@ -1,15 +1,15 @@
 def main[] =
-    let a = 1
-    let b = 3
-    c = sub a b
-    let d = 8
-    let e = 18446744073709551615
-    f = mul e d
-    g = add f c
-    let h = 18446744073709551610
-    i = mul h g
-    extern output(i, 1, () -> main_print)
+    let a_1 = 1
+    let b_2 = 3
+    c_3 = sub a_1 b_2
+    let d_4 = 8
+    let e_5 = 18446744073709551615
+    f_6 = mul e_5 d_4
+    g_7 = add f_6 c_3
+    let h_8 = 18446744073709551610
+    i_9 = mul h_8 g_7
+    extern output(i_9, 1, () -> main_print)
 
 def main_print[] =
-    let ret = 0
-    extern exit(ret)
+    let ret_10 = 0
+    extern exit(ret_10)

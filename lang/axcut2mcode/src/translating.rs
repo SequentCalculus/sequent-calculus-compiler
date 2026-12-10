@@ -4,8 +4,8 @@
 use axcut::syntax::{Identifier, TypeDeclaration};
 use mcode::syntax::{Def, Fun, Label, Statement, Val, Variable};
 
+use crate::context::Context;
 use crate::names::Names;
-use crate::renaming::Renaming;
 
 use std::collections::HashMap;
 
@@ -77,7 +77,7 @@ pub trait Translating {
     type Target;
     /// This method translates an AxCut statement into mcode. The AxCut program has to be
     /// linearized, so the context of each statement is exactly what the statement consumes.
-    /// - `rho` is the [renaming](Renaming) of the current context into mcode variables.
+    /// - `context` is the [context](Context) of the statement.
     /// - `state` is the [state](TranslatingState) threaded through the translation.
-    fn translate(&self, rho: Renaming, state: &mut TranslatingState) -> Self::Target;
+    fn translate(&self, context: Context, state: &mut TranslatingState) -> Self::Target;
 }

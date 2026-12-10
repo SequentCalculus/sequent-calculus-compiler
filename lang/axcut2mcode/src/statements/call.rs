@@ -3,7 +3,7 @@
 use axcut::syntax::statements::Call;
 use mcode::syntax::Statement;
 
-use crate::renaming::Renaming;
+use crate::context::Context;
 use crate::translating::{Translating, TranslatingState};
 
 impl Translating for Call {
@@ -13,14 +13,14 @@ impl Translating for Call {
     /// linearization the context fits the parameters of the callee positionally, so a
     /// simultaneous `let` first moves the values into the parameters. Pairs in which a value
     /// already is in its parameter are left out, and the `let` is left out if no pair remains.
-    fn translate(&self, rho: Renaming, state: &mut TranslatingState) -> Self::Target {
+    fn translate(&self, context: Context, state: &mut TranslatingState) -> Self::Target {
         let target = state
             .defines
             .get(&self.label)
             .unwrap_or_else(|| panic!("top-level definition {:?} is not declared", self.label))
             .clone();
         let parameters = &state.label_parameters[&target];
-        let arguments = rho.variables();
+        let arguments = context.variables();
         assert_eq!(
             parameters.len(),
             arguments.len(),
@@ -59,9 +59,9 @@ mod tests {
     fn call_swaps_simultaneously() {
         let body = substitute!(
             [
-                (bind!(id!("a", 4)), id!("a", 1)),
-                (bind!(id!("b", 5)), id!("c", 3)),
-                (bind!(id!("c", 6)), id!("b", 2))
+                (bind!(id!("a", 1)), id!("a", 1)),
+                (bind!(id!("c", 3)), id!("c", 3)),
+                (bind!(id!("b", 2)), id!("b", 2))
             ],
             call!(id!("f"), [])
         );
@@ -70,11 +70,11 @@ mod tests {
             [bind!(id!("a", 1)), bind!(id!("b", 2)), bind!(id!("c", 3))],
             body
         );
-        let program = translate_program(&prog!([f], [], 6));
+        let program = translate_program(&prog!([f], [], 3));
 
         let expected = "\
-def f[a, b, c] =
-    let b = c, c = b
+def f[a_1, b_2, c_3] =
+    let b_2 = c_3, c_3 = b_2
     jump f
 ";
         assert_eq!(program.check(), Ok(()));

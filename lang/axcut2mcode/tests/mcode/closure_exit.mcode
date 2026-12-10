@@ -1,28 +1,28 @@
 def main[] =
-    let a = 9
-    f = new 2
-    set f 0 main_f
-    set f 1 a
-    k = new 1
-    set k 0 main_k
-    let y = 1
-    t = get f 0
-    h = fetch t 0
-    invoke h(y, k, f)
+    let a_1 = 9
+    f_2 = new 2
+    set f_2 0 main_f
+    set f_2 1 a_1
+    k_6 = new 1
+    set k_6 0 main_k
+    let y_9 = 1
+    t_14 = get f_2 0
+    h_15 = fetch t_14 0
+    invoke h_15(y_9, k_6, f_2)
 
-def main_f_apply_body[k, self, x] =
-    a = get self 1
-    b = add a x
-    t = get k 0
-    h = fetch t 0
-    invoke h(b, k)
+def main_f_apply_body[k_4, self_10, x_3] =
+    a_1 = get self_10 1
+    b_5 = add a_1 x_3
+    t_11 = get k_4 0
+    h_12 = fetch t_11 0
+    invoke h_12(b_5, k_4)
 
-def main_k_Ret_body[r] =
-    extern exit(r)
+def main_k_Ret_body[r_7] =
+    extern exit(r_7)
 
-fun main_f_apply(x, k, self) = main_f_apply_body
+fun main_f_apply(x_3, k_4, self_10) = main_f_apply_body
 
-fun main_k_Ret(r, self) = main_k_Ret_body
+fun main_k_Ret(r_7, self_13) = main_k_Ret_body
 
 val main_f = main_f_apply
 

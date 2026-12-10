@@ -3,7 +3,7 @@
 use axcut::syntax::statements::Unreachable;
 use mcode::syntax::Statement;
 
-use crate::renaming::Renaming;
+use crate::context::Context;
 use crate::translating::{Translating, TranslatingState};
 
 impl Translating for Unreachable {
@@ -11,7 +11,7 @@ impl Translating for Unreachable {
 
     /// This implementation emits `undefined`, because the statement can never be reached, and
     /// reaching `undefined` is undefined behavior in mcode.
-    fn translate(&self, _rho: Renaming, _state: &mut TranslatingState) -> Self::Target {
+    fn translate(&self, _context: Context, _state: &mut TranslatingState) -> Self::Target {
         Statement::Undefined
     }
 }

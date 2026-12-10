@@ -4,25 +4,26 @@ use axcut::syntax::BinOp;
 use axcut::syntax::statements::Op;
 use mcode::syntax::{Operator, Statement};
 
-use crate::renaming::Renaming;
+use crate::context::Context;
+use crate::names::variable;
 use crate::translating::{Translating, TranslatingState};
 
 impl Translating for Op {
     type Target = Statement;
 
-    /// This implementation binds a fresh variable to the result with `z = o x y`. The operands
-    /// stay in the context. Division and remainder are signed like in AxCut.
-    fn translate(&self, mut rho: Renaming, state: &mut TranslatingState) -> Self::Target {
-        let left = rho.lookup(&self.fst).clone().into();
-        let right = rho.lookup(&self.snd).clone().into();
-        let target = state.names.fresh_variable(&self.var.name);
-        rho.push(self.var.clone(), target.clone());
+    /// This implementation binds the variable to the result with `z = o x y`. The operands stay
+    /// in the context. Division and remainder are signed like in AxCut.
+    fn translate(&self, mut context: Context, state: &mut TranslatingState) -> Self::Target {
+        let left = context.lookup(&self.fst).into();
+        let right = context.lookup(&self.snd).into();
+        let target = variable(&self.var);
+        context.push(self.var.clone());
         Statement::Operation {
             target,
             operator: operator(&self.op),
             left,
             right,
-            next: Box::new(self.next.translate(rho, state)),
+            next: Box::new(self.next.translate(context, state)),
         }
     }
 }
@@ -51,11 +52,11 @@ mod tests {
         let cases = [
             (
                 div!(id!("x", 1), id!("y", 2), id!("z", 3), exit!(id!("z", 3))),
-                "z = sdiv x y\nextern exit(z)",
+                "z_3 = sdiv x_1 y_2\nextern exit(z_3)",
             ),
             (
                 rem!(id!("x", 1), id!("y", 2), id!("z", 3), exit!(id!("z", 3))),
-                "z = srem x y\nextern exit(z)",
+                "z_3 = srem x_1 y_2\nextern exit(z_3)",
             ),
         ];
         for (op, expected) in cases {

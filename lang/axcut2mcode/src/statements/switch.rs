@@ -3,8 +3,9 @@
 use axcut::syntax::statements::Switch;
 use mcode::syntax::{Label, Statement, Variable};
 
+use crate::context::Context;
 use crate::layout;
-use crate::renaming::Renaming;
+use crate::names::variable;
 use crate::translating::{Translating, TranslatingState};
 
 impl Translating for Switch {
@@ -13,16 +14,16 @@ impl Translating for Switch {
     /// This implementation loads the tag from the block and selects the label of the matching
     /// clause with `switch t(...)`. The labels are in the order of the xtors in the type
     /// declaration, so the tag selects the right one, whatever the order of the clauses. Each
-    /// clause becomes the body of a fresh label, which loads the fields into fresh variables. The
-    /// block is consumed in AxCut, but its mcode variable is still visible in the labels, because
-    /// `switch` keeps all variables. A type without xtors has no values, so a switch without
-    /// clauses can never be reached and becomes `undefined`, as mcode has no switch without
-    /// labels.
-    fn translate(&self, mut rho: Renaming, state: &mut TranslatingState) -> Self::Target {
+    /// clause becomes the body of a fresh label, which loads the fields into the variables of the
+    /// clause. The block is consumed in AxCut, but its mcode variable is still visible in the
+    /// labels, because `switch` keeps all variables. A type without xtors has no values, so a
+    /// switch without clauses can never be reached and becomes `undefined`, as mcode has no switch
+    /// without labels.
+    fn translate(&self, mut context: Context, state: &mut TranslatingState) -> Self::Target {
         if self.clauses.is_empty() {
             return Statement::Undefined;
         }
-        let block = rho.pop(&self.var);
+        let block = context.pop(&self.var);
         let tag = state.names.fresh_variable("t");
         let declaration = self.ty.lookup_type_declaration(state.types);
         let targets: Vec<Label> = declaration
@@ -35,18 +36,17 @@ impl Translating for Switch {
                     .find(|clause| clause.xtor == xtor.name)
                     .unwrap_or_else(|| panic!("there is no clause for xtor {}", xtor.name.name));
                 state.emit_def(&xtor.name.name, |state| {
-                    let mut rho = rho.clone();
+                    let mut context = context.clone();
                     let fields: Vec<Variable> = clause
                         .context
                         .bindings
                         .iter()
                         .map(|binding| {
-                            let field = state.names.fresh_variable(&binding.var.name);
-                            rho.push(binding.var.clone(), field.clone());
-                            field
+                            context.push(binding.var.clone());
+                            variable(&binding.var)
                         })
                         .collect();
-                    layout::load_fields(&block, fields, clause.body.translate(rho, state))
+                    layout::load_fields(&block, fields, clause.body.translate(context, state))
                 })
             })
             .collect();
@@ -108,9 +108,10 @@ mod tests {
         assert_eq!(program.check(), Ok(()));
         assert_eq!(
             program.print_to_string(None),
-            "def main[xs] =\n    t = get xs 0\n    switch t(main_Nil, main_Cons)\n\n\
-             def main_Nil[] =\n    let r = 0\n    extern exit(r)\n\n\
-             def main_Cons[xs] =\n    y = get xs 1\n    ys = get xs 2\n    extern exit(y)\n"
+            "def main[xs_1] =\n    t_5 = get xs_1 0\n    switch t_5(main_Nil, main_Cons)\n\n\
+             def main_Nil[] =\n    let r_4 = 0\n    extern exit(r_4)\n\n\
+             def main_Cons[xs_1] =\n    y_2 = get xs_1 1\n    ys_3 = get xs_1 2\n    \
+             extern exit(y_2)\n"
         );
     }
 
@@ -128,7 +129,7 @@ mod tests {
         assert_eq!(program.check(), Ok(()));
         assert_eq!(
             program.print_to_string(None),
-            "def main[v] =\n    undefined\n"
+            "def main[v_1] =\n    undefined\n"
         );
     }
 }

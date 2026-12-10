@@ -16,26 +16,26 @@ pub mod unreachable;
 
 use axcut::syntax::Statement;
 
-use crate::renaming::Renaming;
+use crate::context::Context;
 use crate::translating::{Translating, TranslatingState};
 
 impl Translating for Statement {
     type Target = mcode::syntax::Statement;
 
-    fn translate(&self, rho: Renaming, state: &mut TranslatingState) -> Self::Target {
+    fn translate(&self, context: Context, state: &mut TranslatingState) -> Self::Target {
         match self {
-            Statement::Substitute(substitute) => substitute.translate(rho, state),
-            Statement::Literal(literal) => literal.translate(rho, state),
-            Statement::Exit(exit) => exit.translate(rho, state),
-            Statement::Op(op) => op.translate(rho, state),
-            Statement::Call(call) => call.translate(rho, state),
-            Statement::PrintI64(print) => print.translate(rho, state),
-            Statement::IfC(ifc) => ifc.translate(rho, state),
-            Statement::Let(r#let) => r#let.translate(rho, state),
-            Statement::Switch(switch) => switch.translate(rho, state),
-            Statement::Create(create) => create.translate(rho, state),
-            Statement::Invoke(invoke) => invoke.translate(rho, state),
-            Statement::Unreachable(unreachable) => unreachable.translate(rho, state),
+            Statement::Substitute(substitute) => substitute.translate(context, state),
+            Statement::Literal(literal) => literal.translate(context, state),
+            Statement::Exit(exit) => exit.translate(context, state),
+            Statement::Op(op) => op.translate(context, state),
+            Statement::Call(call) => call.translate(context, state),
+            Statement::PrintI64(print) => print.translate(context, state),
+            Statement::IfC(ifc) => ifc.translate(context, state),
+            Statement::Let(r#let) => r#let.translate(context, state),
+            Statement::Switch(switch) => switch.translate(context, state),
+            Statement::Create(create) => create.translate(context, state),
+            Statement::Invoke(invoke) => invoke.translate(context, state),
+            Statement::Unreachable(unreachable) => unreachable.translate(context, state),
         }
     }
 }

@@ -3,7 +3,7 @@
 use axcut::syntax::statements::PrintI64;
 use mcode::syntax::{ExternClause, Statement, Value};
 
-use crate::renaming::Renaming;
+use crate::context::Context;
 use crate::translating::{Translating, TranslatingState};
 
 impl Translating for PrintI64 {
@@ -13,10 +13,10 @@ impl Translating for PrintI64 {
     /// `extern output(x, newline, () -> l)`, where `newline` is the word 1 for `println_i64` and
     /// 0 for `print_i64`. The remaining statement becomes the body of the fresh label `l`, which
     /// sees all variables because `extern` keeps them.
-    fn translate(&self, rho: Renaming, state: &mut TranslatingState) -> Self::Target {
-        let argument = rho.lookup(&self.var).clone().into();
+    fn translate(&self, context: Context, state: &mut TranslatingState) -> Self::Target {
+        let argument = context.lookup(&self.var).into();
         let newline = Value::Word(u64::from(self.newline)).into();
-        let target = state.emit_def("print", |state| self.next.translate(rho, state));
+        let target = state.emit_def("print", |state| self.next.translate(context, state));
         Statement::Extern {
             name: "output".to_string(),
             arguments: vec![argument, newline],
@@ -40,11 +40,11 @@ mod tests {
         let cases = [
             (
                 print_i64!(id!("x", 1), exit!(id!("x", 1))),
-                "extern output(x, 0, () -> main_print)",
+                "extern output(x_1, 0, () -> main_print)",
             ),
             (
                 println_i64!(id!("x", 1), exit!(id!("x", 1))),
-                "extern output(x, 1, () -> main_print)",
+                "extern output(x_1, 1, () -> main_print)",
             ),
         ];
         for (print, expected) in cases {

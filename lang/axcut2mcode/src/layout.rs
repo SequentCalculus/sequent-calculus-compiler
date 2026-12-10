@@ -32,12 +32,21 @@ fn field_index(field: usize) -> u64 {
 /// - `word0` is the tag or the method table.
 /// - `fields` are the variables holding the values of the fields.
 /// - `next` is the statement executed afterwards.
+///
+/// # Panics
+///
+/// A panic is caused if the target is one of the fields, because the block would overwrite the
+/// value of the field before it is written into the block.
 pub fn build_block(
     target: Variable,
     word0: Expression,
     fields: Vec<Variable>,
     next: Statement,
 ) -> Statement {
+    assert!(
+        !fields.contains(&target),
+        "{target:?} is bound to a block while it is a field of the block"
+    );
     let size: Expression = Value::Word(block_size(fields.len())).into();
     let words = std::iter::once((WORD0, word0)).chain(
         fields
@@ -66,7 +75,16 @@ pub fn build_block(
 /// - `source` is the variable holding the block.
 /// - `targets` are the variables bound to the values of the fields.
 /// - `next` is the statement executed afterwards.
+///
+/// # Panics
+///
+/// A panic is caused if the source is one of the targets, because the remaining fields would be
+/// loaded from the overwritten variable.
 pub fn load_fields(source: &Variable, targets: Vec<Variable>, next: Statement) -> Statement {
+    assert!(
+        !targets.contains(source),
+        "{source:?} is bound to a field while the fields are loaded from it"
+    );
     // the statements are nested, so they are built from the last one backwards
     targets
         .into_iter()

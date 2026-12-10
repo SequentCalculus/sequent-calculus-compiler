@@ -3,8 +3,8 @@
 use axcut::syntax::statements::Invoke;
 use mcode::syntax::{Expression, Statement, Value};
 
+use crate::context::Context;
 use crate::layout;
-use crate::renaming::Renaming;
 use crate::translating::{Translating, TranslatingState};
 
 impl Translating for Invoke {
@@ -14,10 +14,13 @@ impl Translating for Invoke {
     /// function at the position of the xtor in the type declaration, and invokes it with the
     /// arguments and the block as the last argument. After linearization the context consists of
     /// the arguments followed by the closure.
-    fn translate(&self, mut rho: Renaming, state: &mut TranslatingState) -> Self::Target {
-        let closure = rho.pop(&self.var);
-        let mut arguments: Vec<Expression> =
-            rho.variables().into_iter().map(Expression::from).collect();
+    fn translate(&self, mut context: Context, state: &mut TranslatingState) -> Self::Target {
+        let closure = context.pop(&self.var);
+        let mut arguments: Vec<Expression> = context
+            .variables()
+            .into_iter()
+            .map(Expression::from)
+            .collect();
         let declaration = self.ty.lookup_type_declaration(state.types);
         let position = declaration.xtor_position(&self.tag);
         assert_eq!(
