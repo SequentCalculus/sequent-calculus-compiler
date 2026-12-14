@@ -17,6 +17,9 @@ pub const TARGET_PATH: &str = "target_scc";
 /// Path for compiled files
 pub const COMPILED_PATH: &str = "compiled";
 
+/// Path for flattened files
+pub const FLATTENED_PATH: &str = "flattened";
+
 /// Path for focused files
 pub const FOCUSED_PATH: &str = "focused";
 
@@ -82,6 +85,20 @@ impl Paths {
     /// Create the directory for files after compilation to sequent calculus, if it doesn't exist yet.
     pub fn create_compiled_dir() {
         create_dir_all(Paths::compiled_dir()).expect("Could not create path");
+    }
+
+    /// Returns the directory for flattened core files
+    /// ```rust
+    /// use driver::paths::Paths;
+    /// assert_eq!(Paths::flattened_dir().to_str().unwrap(), "target_scc/flattened")
+    /// ```
+    pub fn flattened_dir() -> PathBuf {
+        Path::new(TARGET_PATH).join(FLATTENED_PATH)
+    }
+
+    /// Creates the directory for flattened core files if needed
+    pub fn create_flattened_dir() {
+        create_dir_all(Paths::flattened_dir()).expect("Could not create path");
     }
 
     /// Return the directory for files after focusing.

@@ -45,6 +45,8 @@ pub struct Driver {
     compiled: HashMap<PathBuf, core_lang::syntax::Prog>,
     /// Uniquified in core, but not yet focused,
     uniquified: HashMap<PathBuf, core_lang::syntax::Prog>,
+    /// Flattened and type-checked core, before focusing
+    flattened: HashMap<PathBuf, core_lang::syntax::Prog>,
     /// Compiled to core and focused
     focused: HashMap<PathBuf, core_lang::syntax::program::FsProg>,
     /// Compiled to non-linearized axcut
@@ -70,6 +72,7 @@ impl Driver {
             checked: HashMap::new(),
             compiled: HashMap::new(),
             uniquified: HashMap::new(),
+            flattened: HashMap::new(),
             focused: HashMap::new(),
             shrunk: HashMap::new(),
             linearized: HashMap::new(),
@@ -207,6 +210,57 @@ impl Driver {
         Ok(())
     }
 
+    /// Returns flattened type-checked core, computing and caching it if needed
+    pub fn flatten(&mut self, path: &PathBuf) -> Result<core_lang::syntax::Prog, DriverError> {
+        if let Some(res) = self.flattened.get(path) {
+            return Ok(res.clone());
+        }
+
+        let uniquified = self.uniquified(path)?;
+        let flattened = core_lang::pattern_flattening::traverse::flatten_program(uniquified)
+            .map_err(DriverError::PatternFlatteningError)?;
+        core_lang::typing::check_program(&flattened).map_err(DriverError::CoreTypingError)?;
+
+        self.flattened.insert(path.clone(), flattened.clone());
+
+        Ok(flattened)
+    }
+
+    /// Writes flattened Core to a file in the target directory
+    pub fn print_flattened(&mut self, path: &PathBuf, mode: PrintMode) -> Result<(), DriverError> {
+        let flattened = self.flatten(path)?;
+
+        Paths::create_flattened_dir();
+
+        let mut filename = PathBuf::from(path.file_name().unwrap());
+        match mode {
+            PrintMode::Textual => {
+                filename.set_extension("txt");
+            }
+            PrintMode::Latex => {
+                filename.set_extension("tex");
+            }
+        }
+
+        let filename = Paths::flattened_dir().join(filename);
+        let mut file = File::create(filename).expect("Could not create file");
+        match mode {
+            PrintMode::Textual => {
+                flattened
+                    .print_io(&PrintCfg::default(), &mut file)
+                    .expect("Could not write to file");
+            }
+            PrintMode::Latex => {
+                file.write_all(latex_start(FONTSIZE).as_bytes()).unwrap();
+                flattened
+                    .print_latex(&LATEX_PRINT_CFG, &mut file)
+                    .expect("Could not write to file");
+                file.write_all(LATEX_END.as_bytes()).unwrap();
+            }
+        }
+        Ok(())
+    }
+
     /// This function returns the focused version of the [Core](core_lang) code.
     pub fn focused(
         &mut self,
@@ -217,11 +271,8 @@ impl Driver {
             return Ok(res.clone());
         }
 
-        let uniquified = self.uniquified(path)?;
-        let flat = core_lang::pattern_flattening::traverse::flatten_program(uniquified)
-            .map_err(DriverError::PatternFlatteningError)?;
-        core_lang::typing::check_program(&flat).map_err(DriverError::CoreTypingError)?;
-        let focused = flat.focus();
+        let flattened = self.flatten(path)?;
+        let focused = flattened.focus();
         self.focused.insert(path.clone(), focused.clone());
         Ok(focused)
     }
@@ -681,5 +732,101 @@ mod tests {
 
         // Ill-typed output must not reach the focused cache.
         assert!(!driver.focused.contains_key(&path));
+    }
+
+    #[test]
+    fn flatten_caches_and_reuses_checked_core() {
+        let path = PathBuf::from("driver-flatten-cache.sc");
+        let mut driver = Driver::new();
+        driver.compiled.insert(path.clone(), nested_program());
+
+        let first = driver.flatten(&path).expect("Flattening must succeed");
+
+        assert_eq!(driver.flattened.get(&path), Some(&first));
+        assert!(!driver.focused.contains_key(&path));
+
+        // Recomputing from this prerequisite would fail.
+        let mut invalid = nested_program();
+        invalid.data_types.clear();
+        driver.uniquified.insert(path.clone(), invalid);
+
+        let second = driver
+            .flatten(&path)
+            .expect("The cached program must bypass the invalid prerequisite");
+
+        assert_eq!(second, first);
+        assert_eq!(driver.flattened.get(&path), Some(&first));
+        assert!(!driver.focused.contains_key(&path));
+    }
+
+    #[test]
+    fn flatten_does_not_cache_pattern_errors() {
+        let path = PathBuf::from("driver-flatten-pattern-error.sc");
+        let mut source = nested_program();
+        source.data_types.clear();
+
+        let mut driver = Driver::new();
+        driver.compiled.insert(path.clone(), source);
+
+        let result = driver.flatten(&path);
+
+        assert!(matches!(
+            result,
+            Err(DriverError::PatternFlatteningError(
+                PatternError::ExpectedDataType { found }
+            )) if found == Ty::Decl(id("Nat"))
+        ));
+        assert!(!driver.flattened.contains_key(&path));
+        assert!(!driver.focused.contains_key(&path));
+    }
+
+    #[test]
+    fn flatten_does_not_cache_typing_errors() {
+        let path = PathBuf::from("driver-flatten-typing-error.sc");
+        let body = Statement::Exit(Exit {
+            arg: Rc::new(Term::XVar(XVar {
+                prdcns: Prd,
+                var: id("missing"),
+                ty: Ty::I64,
+            })),
+            ty: Ty::I64,
+        });
+
+        let mut driver = Driver::new();
+        driver.compiled.insert(path.clone(), program(body));
+
+        let result = driver.flatten(&path);
+
+        assert!(matches!(
+            result,
+            Err(DriverError::CoreTypingError(
+                TypingError::UnboundBinder { name }
+            )) if name == id("missing")
+        ));
+        assert!(!driver.flattened.contains_key(&path));
+        assert!(!driver.focused.contains_key(&path));
+    }
+
+    #[test]
+    fn focused_reuses_the_flattened_cache() {
+        let path = PathBuf::from("driver-focused-flatten-cache.sc");
+        let cached = program(exit(7));
+        let expected = cached.clone().focus();
+
+        let mut driver = Driver::new();
+        driver.flattened.insert(path.clone(), cached.clone());
+
+        // Focusing must obtain the cached flat program through Driver::flatten.
+        let mut invalid = nested_program();
+        invalid.data_types.clear();
+        driver.uniquified.insert(path.clone(), invalid);
+
+        let focused = driver
+            .focused(&path)
+            .expect("Focusing must reuse the cached flat program");
+
+        assert_eq!(focused, expected);
+        assert_eq!(driver.focused.get(&path), Some(&focused));
+        assert_eq!(driver.flattened.get(&path), Some(&cached));
     }
 }

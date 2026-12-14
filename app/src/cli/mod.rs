@@ -8,6 +8,7 @@ mod clean;
 mod codegen;
 mod compile;
 mod fmt;
+mod flatten;
 mod focus;
 mod gen_completions;
 mod linearize;
@@ -42,6 +43,7 @@ pub fn exec() -> miette::Result<()> {
         Compile(args) => compile::exec(args, !cli.no_color),
         #[cfg(debug_assertions)]
         Uniquify(args) => uniquify::exec(args, !cli.no_color),
+        Flatten(args) => flatten::exec(args, !cli.no_color),
         Focus(args) => focus::exec(args, !cli.no_color),
         Fmt(args) => fmt::exec(args, !cli.no_color),
         Linearize(args) => linearize::exec(args, !cli.no_color),
@@ -77,6 +79,8 @@ enum Command {
     /// Uniquify a file compiled to Core
     #[cfg(debug_assertions)]
     Uniquify(uniquify::Args),
+    /// Flatten nested core matches in a file
+    Flatten(flatten::Args),
     /// Focus the definitions of a file
     Focus(focus::Args),
     /// Linearize the definitions of a file
