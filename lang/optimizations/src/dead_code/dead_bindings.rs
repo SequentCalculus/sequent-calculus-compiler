@@ -3,19 +3,19 @@ use std::{collections::HashSet, rc::Rc};
 use axcut::syntax::{ID, Statement};
 use replace_with::replace_with_or_abort;
 
-pub trait DeadBindings {
-    fn dead_bindings(self, free: &mut HashSet<ID>) -> Self;
+pub trait RemoveDeadBindings {
+    fn remove_dead_bindings(self, free: &mut HashSet<ID>) -> Self;
 }
 
-impl DeadBindings for Statement {
-    fn dead_bindings(self, free: &mut HashSet<ID>) -> Statement {
+impl RemoveDeadBindings for Statement {
+    fn remove_dead_bindings(self, free: &mut HashSet<ID>) -> Statement {
         // The signature is unusual, but works due to the uniqueness of identifiers,
         // which is why we also never remove from `free`. This signature makes
         // the computation itself way easier
         match self {
             Statement::Substitute(_) => panic!("Dead bindings should be done before linearization"),
             Statement::Literal(mut lit) => {
-                lit.next = lit.next.dead_bindings(free);
+                lit.next = lit.next.remove_dead_bindings(free);
                 if free.contains(&lit.var.id) {
                     lit.into()
                 } else {
@@ -23,7 +23,7 @@ impl DeadBindings for Statement {
                 }
             }
             Statement::Let(mut l) => {
-                l.next = l.next.dead_bindings(free);
+                l.next = l.next.remove_dead_bindings(free);
                 if free.contains(&l.var.id) {
                     free.extend(l.args.iter_ids());
                     l.into()
@@ -32,7 +32,7 @@ impl DeadBindings for Statement {
                 }
             }
             Statement::Op(mut op) => {
-                op.next = op.next.dead_bindings(free);
+                op.next = op.next.remove_dead_bindings(free);
                 if free.contains(&op.var.id) {
                     free.extend([op.fst.id, op.snd.id]);
                     op.into()
@@ -41,10 +41,10 @@ impl DeadBindings for Statement {
                 }
             }
             Statement::Create(mut create) => {
-                create.next = create.next.dead_bindings(free);
+                create.next = create.next.remove_dead_bindings(free);
                 if free.contains(&create.var.id) {
                     for clause in create.clauses.iter_mut() {
-                        replace_with_or_abort(&mut clause.body, |body| body.dead_bindings(free));
+                        replace_with_or_abort(&mut clause.body, |body| body.remove_dead_bindings(free));
                     }
                     create.into()
                 } else {
@@ -53,20 +53,20 @@ impl DeadBindings for Statement {
             }
             Statement::Switch(mut switch) => {
                 for clause in switch.clauses.iter_mut() {
-                    replace_with_or_abort(&mut clause.body, |body| body.dead_bindings(free));
+                    replace_with_or_abort(&mut clause.body, |body| body.remove_dead_bindings(free));
                 }
                 free.insert(switch.var.id);
                 switch.into()
             }
             Statement::IfC(mut ifc) => {
-                ifc.thenc = ifc.thenc.dead_bindings(free);
-                ifc.elsec = ifc.elsec.dead_bindings(free);
+                ifc.thenc = ifc.thenc.remove_dead_bindings(free);
+                ifc.elsec = ifc.elsec.remove_dead_bindings(free);
                 free.insert(ifc.fst.id);
                 ifc.snd.clone().map(|snd| free.insert(snd.id));
                 ifc.into()
             }
             Statement::PrintI64(mut print) => {
-                print.next = print.next.dead_bindings(free);
+                print.next = print.next.remove_dead_bindings(free);
                 free.insert(print.var.id);
                 print.into()
             }
@@ -88,8 +88,8 @@ impl DeadBindings for Statement {
     }
 }
 
-impl DeadBindings for Rc<Statement> {
-    fn dead_bindings(self, free: &mut HashSet<ID>) -> Rc<Statement> {
-        Rc::new(Rc::unwrap_or_clone(self).dead_bindings(free))
+impl RemoveDeadBindings for Rc<Statement> {
+    fn remove_dead_bindings(self, free: &mut HashSet<ID>) -> Rc<Statement> {
+        Rc::new(Rc::unwrap_or_clone(self).remove_dead_bindings(free))
     }
 }
