@@ -1,6 +1,6 @@
 //! Traverses Core syntax and compiles nested matches into flat Core.
 
-use super::compile::compile_match;
+use super::flatten::flatten_match;
 
 use std::rc::Rc;
 use std::vec;
@@ -8,13 +8,13 @@ use std::vec;
 use crate::pattern_typing::{PatternError, PatternSignature};
 use crate::syntax::{Arguments, Chi, Prog, Statement, Term, arguments::Argument};
 
-use super::state::CompilationState;
+use super::state::FlatteningState;
 
-/// Compiles nested matches throughout a Core term, preserving its chirality.
-pub(crate) fn compile_term<C: Chi>(
+/// Flattens nested matches throughout a Core term, preserving its chirality.
+pub(crate) fn flatten_term<C: Chi>(
     term: Term<C>,
     signature: &PatternSignature<'_>,
-    state: &mut CompilationState,
+    state: &mut FlatteningState,
 ) -> Result<Term<C>, PatternError> {
     match term {
         Term::XVar(xvar) => Ok(Term::XVar(xvar)),
@@ -22,13 +22,13 @@ pub(crate) fn compile_term<C: Chi>(
         Term::Op(mut op) => {
             let first = Rc::unwrap_or_clone(op.fst);
             let second = Rc::unwrap_or_clone(op.snd);
-            op.fst = Rc::new(compile_term(first, signature, state)?);
-            op.snd = Rc::new(compile_term(second, signature, state)?);
+            op.fst = Rc::new(flatten_term(first, signature, state)?);
+            op.snd = Rc::new(flatten_term(second, signature, state)?);
 
             Ok(Term::Op(op))
         }
         Term::Mu(mut mu) => {
-            mu.statement = Rc::new(compile_statement(
+            mu.statement = Rc::new(flatten_statement(
                 Rc::unwrap_or_clone(mu.statement),
                 signature,
                 state,
@@ -37,7 +37,7 @@ pub(crate) fn compile_term<C: Chi>(
             Ok(Term::Mu(mu))
         }
         Term::Xtor(mut xtor) => {
-            xtor.args = compile_arguments(xtor.args, signature, state)?;
+            xtor.args = flatten_arguments(xtor.args, signature, state)?;
 
             Ok(Term::Xtor(xtor))
         }
@@ -45,7 +45,7 @@ pub(crate) fn compile_term<C: Chi>(
             let mut clauses = vec![];
 
             for mut clause in xcase.clauses {
-                clause.body = Rc::new(compile_statement(
+                clause.body = Rc::new(flatten_statement(
                     Rc::unwrap_or_clone(clause.body),
                     signature,
                     state,
@@ -61,7 +61,7 @@ pub(crate) fn compile_term<C: Chi>(
             let mut clauses = vec![];
 
             for mut clause in xcase.clauses {
-                clause.body = Rc::new(compile_statement(
+                clause.body = Rc::new(flatten_statement(
                     Rc::unwrap_or_clone(clause.body),
                     signature,
                     state,
@@ -71,24 +71,24 @@ pub(crate) fn compile_term<C: Chi>(
 
             xcase.clauses = clauses;
 
-            compile_match(&xcase, signature, state)
+            flatten_match(&xcase, signature, state)
         }
     }
 }
 
-pub(crate) fn compile_statement(
+pub(crate) fn flatten_statement(
     statement: Statement,
     signature: &PatternSignature<'_>,
-    state: &mut CompilationState,
+    state: &mut FlatteningState,
 ) -> Result<Statement, PatternError> {
     match statement {
         Statement::Cut(mut cut) => {
-            cut.producer = Rc::new(compile_term(
+            cut.producer = Rc::new(flatten_term(
                 Rc::unwrap_or_clone(cut.producer),
                 signature,
                 state,
             )?);
-            cut.consumer = Rc::new(compile_term(
+            cut.consumer = Rc::new(flatten_term(
                 Rc::unwrap_or_clone(cut.consumer),
                 signature,
                 state,
@@ -97,25 +97,25 @@ pub(crate) fn compile_statement(
             Ok(Statement::Cut(cut))
         }
         Statement::IfC(mut ifc) => {
-            ifc.fst = Rc::new(compile_term(
+            ifc.fst = Rc::new(flatten_term(
                 Rc::unwrap_or_clone(ifc.fst),
                 signature,
                 state,
             )?);
             ifc.snd = match ifc.snd {
-                Some(second) => Some(Rc::new(compile_term(
+                Some(second) => Some(Rc::new(flatten_term(
                     Rc::unwrap_or_clone(second),
                     signature,
                     state,
                 )?)),
                 None => None,
             };
-            ifc.thenc = Rc::new(compile_statement(
+            ifc.thenc = Rc::new(flatten_statement(
                 Rc::unwrap_or_clone(ifc.thenc),
                 signature,
                 state,
             )?);
-            ifc.elsec = Rc::new(compile_statement(
+            ifc.elsec = Rc::new(flatten_statement(
                 Rc::unwrap_or_clone(ifc.elsec),
                 signature,
                 state,
@@ -124,12 +124,12 @@ pub(crate) fn compile_statement(
             Ok(Statement::IfC(ifc))
         }
         Statement::PrintI64(mut print) => {
-            print.arg = Rc::new(compile_term(
+            print.arg = Rc::new(flatten_term(
                 Rc::unwrap_or_clone(print.arg),
                 signature,
                 state,
             )?);
-            print.next = Rc::new(compile_statement(
+            print.next = Rc::new(flatten_statement(
                 Rc::unwrap_or_clone(print.next),
                 signature,
                 state,
@@ -138,12 +138,12 @@ pub(crate) fn compile_statement(
             Ok(Statement::PrintI64(print))
         }
         Statement::Call(mut call) => {
-            call.args = compile_arguments(call.args, signature, state)?;
+            call.args = flatten_arguments(call.args, signature, state)?;
 
             Ok(Statement::Call(call))
         }
         Statement::Exit(mut exit) => {
-            exit.arg = Rc::new(compile_term(
+            exit.arg = Rc::new(flatten_term(
                 Rc::unwrap_or_clone(exit.arg),
                 signature,
                 state,
@@ -155,21 +155,21 @@ pub(crate) fn compile_statement(
 }
 
 /// Compiles nested matches in argument terms, preserving order and chirality.
-pub(crate) fn compile_arguments(
+pub(crate) fn flatten_arguments(
     args: Arguments,
     signature: &PatternSignature<'_>,
-    state: &mut CompilationState,
+    state: &mut FlatteningState,
 ) -> Result<Arguments, PatternError> {
     let mut res = Arguments::default();
 
     for entry in args.entries {
         match entry {
             Argument::Producer(p) => {
-                let compiled_arg = Argument::Producer(compile_term(p, signature, state)?);
+                let compiled_arg = Argument::Producer(flatten_term(p, signature, state)?);
                 res.entries.push(compiled_arg);
             }
             Argument::Consumer(c) => {
-                let compiled_arg = Argument::Consumer(compile_term(c, signature, state)?);
+                let compiled_arg = Argument::Consumer(flatten_term(c, signature, state)?);
                 res.entries.push(compiled_arg);
             }
         }
@@ -178,11 +178,11 @@ pub(crate) fn compile_arguments(
     Ok(res)
 }
 
-/// Compiles nested matches throughout a Core program.
+/// Flattens nested matches throughout a Core program.
 ///
 /// Requires well-typed and exhaustive nested matches.
-pub fn compile_program(mut program: Prog) -> Result<Prog, PatternError> {
-    let mut state = CompilationState::new(&program);
+pub fn flatten_program(mut program: Prog) -> Result<Prog, PatternError> {
+    let mut state = FlatteningState::new(&program);
     let signature = PatternSignature {
         data_types: &program.data_types,
         codata_types: &program.codata_types,
@@ -190,7 +190,7 @@ pub fn compile_program(mut program: Prog) -> Result<Prog, PatternError> {
     let mut defs = vec![];
 
     for mut def in program.defs {
-        def.body = compile_statement(def.body, &signature, &mut state)?;
+        def.body = flatten_statement(def.body, &signature, &mut state)?;
         defs.push(def);
     }
     defs.append(&mut state.generated_defs);
@@ -421,7 +421,7 @@ mod tests {
     }
 
     // The flat checker rejects remaining NestedXCase nodes in child positions too.
-    fn compile_checked(original: Prog) -> Prog {
+    fn flatten_checked(original: Prog) -> Prog {
         let data_types = original.data_types.clone();
         let codata_types = original.codata_types.clone();
 
@@ -431,7 +431,7 @@ mod tests {
             .map(|def| (def.name.clone(), def.context.clone()))
             .collect();
 
-        let compiled = compile_program(original).unwrap();
+        let compiled = flatten_program(original).unwrap();
 
         assert_eq!(compiled.data_types, data_types);
         assert_eq!(compiled.codata_types, codata_types);
@@ -487,12 +487,12 @@ mod tests {
             body: exit(pvar("x", Ty::I64)),
         });
 
-        assert_eq!(compile_checked(original.clone()), original);
+        assert_eq!(flatten_checked(original.clone()), original);
 
         let mut empty = program(exit(integer(0)));
         empty.defs.clear();
 
-        assert_eq!(compile_checked(empty.clone()), empty);
+        assert_eq!(flatten_checked(empty.clone()), empty);
     }
 
     #[test]
@@ -518,7 +518,7 @@ mod tests {
                 elsec: Rc::new(exit(nested_value(5))),
             });
 
-            let compiled = compile_checked(program(body));
+            let compiled = flatten_checked(program(body));
 
             let Statement::IfC(ifc) = &compiled.defs[0].body else {
                 panic!("Expected a conditional")
@@ -569,7 +569,7 @@ mod tests {
             }],
         });
 
-        let compiled = compile_checked(program(Statement::Cut(Cut::new(
+        let compiled = flatten_checked(program(Statement::Cut(Cut::new(
             producer,
             consumer,
             ty("Request"),
@@ -620,7 +620,7 @@ mod tests {
             body: exit(nested_value(2)),
         });
 
-        let compiled = compile_checked(original);
+        let compiled = flatten_checked(original);
 
         let Statement::Call(call) = &compiled.defs[0].body else {
             panic!("Expected a call")
@@ -682,7 +682,7 @@ mod tests {
         }
         .into();
 
-        let compiled = compile_checked(program(Statement::Cut(Cut::new(nat(1), case, ty("Nat")))));
+        let compiled = flatten_checked(program(Statement::Cut(Cut::new(nat(1), case, ty("Nat")))));
 
         assert!(
             compiled.defs.len() > 1,
@@ -729,7 +729,7 @@ mod tests {
 
         original.max_id = 100;
 
-        let compiled = compile_checked(original);
+        let compiled = flatten_checked(original);
         let mut subject_ids = vec![];
 
         for def in &compiled.defs[..2] {
@@ -791,7 +791,7 @@ mod tests {
         });
 
         assert_eq!(
-            compile_program(original),
+            flatten_program(original),
             Err(PatternError::ExpectedDataType { found: Ty::I64 }),
         );
     }
