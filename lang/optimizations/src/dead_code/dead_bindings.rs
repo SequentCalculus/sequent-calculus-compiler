@@ -44,7 +44,9 @@ impl RemoveDeadBindings for Statement {
                 create.next = create.next.remove_dead_bindings(free);
                 if free.contains(&create.var.id) {
                     for clause in create.clauses.iter_mut() {
-                        replace_with_or_abort(&mut clause.body, |body| body.remove_dead_bindings(free));
+                        replace_with_or_abort(&mut clause.body, |body| {
+                            body.remove_dead_bindings(free)
+                        });
                     }
                     create.into()
                 } else {
