@@ -1,4 +1,4 @@
-use crate::eliminate::{Eliminate, EliminateState, flow::value_flow, lift::Lifter};
+use crate::eliminate::{Eliminate, EliminateState, flow::flow, lift::Lifter};
 use axcut::syntax::{Identifier, Prog};
 use replace_with::replace_with_or_abort;
 use std::collections::{HashMap, HashSet};
@@ -13,7 +13,7 @@ pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
         lifter.lift_global_switches(&mut defs);
         lifter.lift_creates(&mut defs);
 
-        let flow = value_flow(&defs);
+        let flow = flow(&defs);
 
         let mut state = EliminateState {
             lifter,
@@ -30,6 +30,7 @@ pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
     })
 }
 
+// TODO: Rewrite tests/move lifting tests into lift.rs
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use axcut::syntax::{Identifier, Prog};
 use replace_with::replace_with_or_abort;
 
-use super::{Usage, dead_bindings::DeadBindings, function_usages::FunctionUsages};
+use super::{Usage, dead_bindings::RemoveDeadBindings, function_usages::FunctionUsages};
 
 pub fn function_usages(prog: &Prog) -> HashMap<Identifier, Usage> {
     let defs = &prog.defs;
@@ -18,7 +18,7 @@ pub fn function_usages(prog: &Prog) -> HashMap<Identifier, Usage> {
     usages
 }
 
-pub fn dead_functions(prog: &mut Prog, usages: &HashMap<Identifier, Usage>) {
+pub fn remove_dead_functions(prog: &mut Prog, usages: &HashMap<Identifier, Usage>) {
     prog.use_defs(|defs| {
         defs.into_iter()
             .filter(|d| usages.contains_key(&d.name))
@@ -26,18 +26,18 @@ pub fn dead_functions(prog: &mut Prog, usages: &HashMap<Identifier, Usage>) {
     });
 }
 
-pub fn dead_bindings(prog: &mut Prog) {
+pub fn remove_dead_bindings(prog: &mut Prog) {
     for def in prog.defs.iter_mut() {
         replace_with_or_abort(&mut def.body, |body| {
-            body.dead_bindings(&mut HashSet::new())
+            body.remove_dead_bindings(&mut HashSet::new())
         });
     }
 }
 
-pub fn dead_code(prog: &mut Prog) -> HashMap<Identifier, Usage> {
+pub fn remove_dead_code(prog: &mut Prog) -> HashMap<Identifier, Usage> {
     let usages = function_usages(prog);
-    dead_functions(prog, &usages);
-    dead_bindings(prog);
+    remove_dead_functions(prog, &usages);
+    remove_dead_bindings(prog);
     usages
 }
 
@@ -62,7 +62,7 @@ mod tests {
         let mut prog = prog!([main.clone(), unused, used_by_unused]);
         let expected = prog!([main]);
         let usages = function_usages(&prog);
-        dead_functions(&mut prog, &usages);
+        remove_dead_functions(&mut prog, &usages);
         assert_eq!(usages, HashMap::from([(id!("main"), Usage::Multiple)]));
         assert_eq!(prog, expected);
     }
@@ -92,7 +92,7 @@ mod tests {
 
         let mut prog = prog!([main.clone(), a, b]);
         let expected = prog.clone();
-        let usages = dead_code(&mut prog);
+        let usages = remove_dead_code(&mut prog);
         let expected_usages = HashMap::from([
             (id!("main"), Usage::Multiple),
             (id!("a"), Usage::Multiple),
@@ -120,7 +120,7 @@ mod tests {
                 clause!(id!("C", 10), [], exit!(id!("default", 1)))
             ]))))))));
         let mut prog = prog!([main]);
-        dead_bindings(&mut prog);
+        remove_dead_bindings(&mut prog);
         #[rustfmt::skip]
         let expected = prog!([def!(id!("main"), [],
             lit!(0, id!("default", 1),

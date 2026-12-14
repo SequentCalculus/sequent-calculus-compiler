@@ -6,7 +6,7 @@ fn eval(op: &BinOp, fst: i64, snd: i64) -> Option<i64> {
         BinOp::Sum => Some(fst.wrapping_add(snd)),
         BinOp::Sub => Some(fst.wrapping_sub(snd)),
         BinOp::Prod => Some(fst.wrapping_mul(snd)),
-        // Division by zero and overflow are left to the runtime
+        // Division by zero and overflow are left to the specific runtime for these
         BinOp::Div => fst.checked_div(snd),
         BinOp::Rem => fst.checked_rem(snd),
     }

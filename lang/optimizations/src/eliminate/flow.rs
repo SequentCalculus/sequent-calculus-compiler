@@ -17,6 +17,7 @@ pub enum Value {
 #[derive(Default)]
 pub struct Flow {
     pub from: HashMap<Identifier, HashSet<Value>>,
+    // `Clause`s do not and should not implement Hash, so we use this
     pub create_clauses: HashMap<Identifier, Vec<Clause>>,
 }
 
@@ -71,7 +72,7 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut Flow) {
     }
 }
 
-pub fn value_flow(defs: &[Def]) -> Flow {
+pub fn flow(defs: &[Def]) -> Flow {
     let params = defs
         .iter()
         .map(|def| (def.name.clone(), def.context.vars()))

@@ -28,8 +28,6 @@ struct EliminateState {
 }
 
 impl EliminateState {
-    /// A variable has a known value if exactly one value flows into it and that value is not a
-    /// wire. Wires are not followed. No entry means the value is unknown.
     fn known_value(&self, var: &Identifier) -> Option<Value> {
         match self.flow.from.get(var) {
             Some(values) if values.len() == 1 => match values.iter().next() {

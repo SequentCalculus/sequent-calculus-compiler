@@ -25,6 +25,8 @@ impl Prog {
         }
     }
 
+    /// Calls `f` with the _owned_ definitions of the program.
+    /// The result of `f` are the new definitons of the program.
     pub fn use_defs<F>(&mut self, f: F)
     where
         F: FnOnce(Vec<Def>) -> Vec<Def>,
@@ -33,6 +35,8 @@ impl Prog {
         self.defs = f(defs);
     }
 
+    /// Calls `f` with the _owned_ definitions (and max_id) of the program.
+    /// The result of `f` are the new definitons (and max_id) of the program.
     pub fn use_defs_and_max_id<F, R>(&mut self, f: F) -> R
     where
         F: FnOnce(Vec<Def>, ID) -> (R, Vec<Def>, ID),
