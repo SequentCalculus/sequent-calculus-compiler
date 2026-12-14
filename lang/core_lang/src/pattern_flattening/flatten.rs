@@ -16,19 +16,19 @@ use super::{
         simple_prefix_len,
     },
     specialize::specialize,
-    state::CompilationState,
+    state::FlatteningState,
 };
 
 /// Compiles a working matrix into a flat Core statement.
 ///
 /// Requires well-typed rows aligned with the subject vector.
 /// Clause bodies must already be compiled to flat Core.
-pub fn compile_matrix(
+pub fn flatten_matrix(
     subjects: &[Subject],
     matrix: Matrix,
     failure: &FailureTarget,
     signature: &PatternSignature<'_>,
-    state: &mut CompilationState,
+    state: &mut FlatteningState,
 ) -> Result<Statement, PatternError> {
     // No rows left in matrix
     if matrix.is_empty() {
@@ -45,7 +45,7 @@ pub fn compile_matrix(
             let first_subject = &subjects[0];
             let new_matrix = remove_irrefutable_column(first_subject, &matrix);
 
-            compile_matrix(&subjects[1..], new_matrix, failure, signature, state)
+            flatten_matrix(&subjects[1..], new_matrix, failure, signature, state)
         }
         ColumnKind::Xtor => {
             match &subjects[0] {
@@ -77,7 +77,7 @@ pub fn compile_matrix(
                         branch_subjects.extend_from_slice(&subjects[1..]);
                         let branch_matrix = specialize(&constructor.name, &matrix);
 
-                        let branch_body = compile_matrix(
+                        let branch_body = flatten_matrix(
                             &branch_subjects,
                             branch_matrix,
                             failure,
@@ -132,7 +132,7 @@ pub fn compile_matrix(
                         branch_subjects.extend_from_slice(&subjects[1..]);
                         let branch_matrix = specialize(&destructor.name, &matrix);
 
-                        let branch_body = compile_matrix(
+                        let branch_body = flatten_matrix(
                             &branch_subjects,
                             branch_matrix,
                             failure,
@@ -166,11 +166,11 @@ pub fn compile_matrix(
             let mut prefix = matrix;
             let rest = prefix.split_off(prefix_len);
 
-            let rest_code = compile_matrix(subjects, rest, failure, signature, state)?;
+            let rest_code = flatten_matrix(subjects, rest, failure, signature, state)?;
             let rest_failure = state.lift_failure(rest_code);
 
             // Compile later clauses first so the prefix can jump to them on failure.
-            compile_matrix(subjects, prefix, &rest_failure, signature, state)
+            flatten_matrix(subjects, prefix, &rest_failure, signature, state)
         }
     }
 }
@@ -179,10 +179,10 @@ pub fn compile_matrix(
 ///
 /// Requires well-typed clauses and flat Core statement bodies.
 /// Exhaustiveness must already have been checked before this pass.
-pub fn compile_match<C: Chi>(
+pub fn flatten_match<C: Chi>(
     xcase: &NestedXCase<C>,
     signature: &PatternSignature<'_>,
-    state: &mut CompilationState,
+    state: &mut FlatteningState,
 ) -> Result<Term<C>, PatternError> {
     let xtor_names = signature.expected_xtor_names(&xcase.ty, &xcase.prdcns)?;
     let matrix = initial_matrix(&xcase.clauses);
@@ -211,7 +211,7 @@ pub fn compile_match<C: Chi>(
 
                 let branch_subjects = atoms(&context);
                 let branch_matrix = specialize(&name, &matrix);
-                let branch_body = compile_matrix(
+                let branch_body = flatten_matrix(
                     &branch_subjects,
                     branch_matrix,
                     &FailureTarget::Impossible,
@@ -249,7 +249,7 @@ pub fn compile_match<C: Chi>(
                     ty: xcase.ty.clone(),
                 })
             };
-            let body = compile_matrix(
+            let body = flatten_matrix(
                 &[subject],
                 matrix,
                 &FailureTarget::Impossible,
@@ -270,10 +270,10 @@ pub fn compile_match<C: Chi>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pattern_compilation::{
+    use crate::pattern_flattening::{
         failure::FailureTarget,
         matrix::{Matrix, Row, atoms},
-        state::CompilationState,
+        state::FlatteningState,
     };
     use crate::pattern_typing::{PatternSignature, check_patterns};
     use crate::syntax::arguments::Argument;
@@ -461,7 +461,7 @@ mod tests {
     }
 
     // Checks row patterns, then type-checks the complete generated flat program.
-    fn compile(scope: TypingContext, matrix: Matrix) -> Prog {
+    fn flatten_matrix_program(scope: TypingContext, matrix: Matrix) -> Prog {
         let mut result = program(scope.clone());
 
         let signature = PatternSignature {
@@ -475,9 +475,9 @@ mod tests {
             check_patterns(&row.patterns, &omega, &signature).unwrap();
         }
 
-        let mut state = CompilationState::new(&result);
+        let mut state = FlatteningState::new(&result);
 
-        result.defs[0].body = compile_matrix(
+        result.defs[0].body = flatten_matrix(
             &atoms(&scope),
             matrix,
             &FailureTarget::Impossible,
@@ -588,7 +588,7 @@ mod tests {
             TypingContext::default(),
             context(vec![binding("s", Chirality::Prd, ty("Nat"))]),
         ] {
-            let compiled = compile(scope, vec![]);
+            let compiled = flatten_matrix_program(scope, vec![]);
 
             assert_eq!(compiled.defs[0].body, FailureTarget::Impossible.emit(),);
         }
@@ -596,7 +596,7 @@ mod tests {
 
     #[test]
     fn exhausted_subjects_choose_the_first_row() {
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             TypingContext::default(),
             vec![row(vec![], exit(10)), row(vec![], exit(20))],
         );
@@ -616,7 +616,7 @@ mod tests {
             ty: Ty::I64,
         });
 
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             context(vec![binding("s", Chirality::Prd, Ty::I64)]),
             vec![
                 row(vec![pvar("x", Ty::I64)], body),
@@ -636,7 +636,7 @@ mod tests {
 
     #[test]
     fn nested_constructors_use_declaration_order_and_match_all_depths() {
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             context(vec![binding("s", Chirality::Prd, ty("Nat"))]),
             vec![
                 row(vec![ctor("Succ", vec![ctor("Zero", vec![])])], exit(10)),
@@ -674,7 +674,7 @@ mod tests {
 
     #[test]
     fn absent_constructor_specialization_uses_failure() {
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             context(vec![binding("s", Chirality::Prd, ty("Nat"))]),
             vec![row(vec![ctor("Zero", vec![])], exit(10))],
         );
@@ -685,7 +685,7 @@ mod tests {
 
     #[test]
     fn mixed_groups_preserve_remaining_subjects_and_first_match_priority() {
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             context(vec![
                 binding("a", Chirality::Prd, ty("Nat")),
                 binding("b", Chirality::Prd, ty("Nat")),
@@ -721,7 +721,7 @@ mod tests {
 
     #[test]
     fn an_earlier_irrefutable_row_shadows_later_constructor_rows() {
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             context(vec![binding("s", Chirality::Prd, ty("Nat"))]),
             vec![
                 row(vec![wildcard()], exit(10)),
@@ -746,7 +746,7 @@ mod tests {
             Ty::I64,
         ));
 
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             context(vec![binding("k", Chirality::Cns, ty("Stream"))]),
             vec![
                 row(
@@ -797,7 +797,7 @@ mod tests {
 
     #[test]
     fn an_earlier_short_clause_shadows_a_later_long_clause() {
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             context(vec![binding("k", Chirality::Cns, ty("Stream"))]),
             vec![
                 row(
@@ -838,7 +838,7 @@ mod tests {
             }))
         };
 
-        let compiled = compile(
+        let compiled = flatten_matrix_program(
             context(vec![binding("request", Chirality::Prd, ty("Request"))]),
             vec![
                 row(
@@ -888,7 +888,7 @@ mod tests {
 
     #[test]
     fn run_reduces_mu_tilde_with_a_constructor() {
-        let mut compiled = compile(
+        let mut compiled = flatten_matrix_program(
             context(vec![binding("s", Chirality::Prd, ty("Nat"))]),
             vec![
                 row(vec![ctor("Zero", vec![])], exit(10)),
@@ -914,7 +914,7 @@ mod tests {
 
     #[test]
     fn run_reduces_mu_with_a_destructor() {
-        let mut compiled = compile(
+        let mut compiled = flatten_matrix_program(
             context(vec![binding("k", Chirality::Cns, ty("Stream"))]),
             vec![
                 row(vec![dtor("head", vec![cvar("alpha", Ty::I64)])], exit(10)),
@@ -953,7 +953,7 @@ mod tests {
     }
 
     // Compiles a standalone match and checks the complete enclosing flat program.
-    fn compile_outer<C: Chi>(
+    fn flatten_outer<C: Chi>(
         source: &NestedXCase<C>,
         wrap: impl FnOnce(Term<C>) -> Statement,
     ) -> Prog {
@@ -978,8 +978,8 @@ mod tests {
             check_patterns(std::slice::from_ref(&clause.pattern), &omega, &signature).unwrap();
         }
 
-        let mut state = CompilationState::new(&result);
-        let term = compile_match(source, &signature, &mut state).unwrap();
+        let mut state = FlatteningState::new(&result);
+        let term = flatten_match(source, &signature, &mut state).unwrap();
 
         result.defs[0].body = wrap(term);
         result.defs.extend(state.generated_defs);
@@ -1050,7 +1050,7 @@ mod tests {
         };
 
         for (input, expected) in [(0, 30), (1, 10), (2, 20), (3, 20)] {
-            let compiled = compile_outer(&source, |consumer| {
+            let compiled = flatten_outer(&source, |consumer| {
                 let Term::XCase(case) = &consumer else {
                     panic!("Expected a direct case")
                 };
@@ -1104,7 +1104,7 @@ mod tests {
                 30,
             ),
         ] {
-            let compiled = compile_outer(&source, |producer| {
+            let compiled = flatten_outer(&source, |producer| {
                 let Term::XCase(new) = &producer else {
                     panic!("Expected a direct new")
                 };
@@ -1150,7 +1150,7 @@ mod tests {
         };
 
         for (input, expected) in [(0, 10), (1, 32), (2, 32)] {
-            let compiled = compile_outer(&source, |consumer| {
+            let compiled = flatten_outer(&source, |consumer| {
                 let Term::Mu(mu) = &consumer else {
                     panic!("Expected mu-tilde")
                 };
@@ -1205,7 +1205,7 @@ mod tests {
                 32,
             ),
         ] {
-            let compiled = compile_outer(&source, |producer| {
+            let compiled = flatten_outer(&source, |producer| {
                 let Term::Mu(mu) = &producer else {
                     panic!("Expected mu")
                 };
@@ -1244,7 +1244,7 @@ mod tests {
         };
 
         for (input, expected) in [(0, 31), (1, 32)] {
-            let compiled = compile_outer(&source, |consumer| {
+            let compiled = flatten_outer(&source, |consumer| {
                 let Term::Mu(mu) = &consumer else {
                     panic!("Expected mu-tilde")
                 };
@@ -1280,7 +1280,7 @@ mod tests {
         };
 
         for input in [0, 1, 2] {
-            let compiled = compile_outer(&case, |consumer| {
+            let compiled = flatten_outer(&case, |consumer| {
                 assert!(matches!(&consumer, Term::Mu(_)));
 
                 Statement::Cut(Cut::new(nat(input), consumer, ty("Nat")))
@@ -1293,7 +1293,7 @@ mod tests {
             observation("head", sink()),
             observation("tail", observation("head", sink())),
         ] {
-            let compiled = compile_outer(&new, |producer| {
+            let compiled = flatten_outer(&new, |producer| {
                 assert!(matches!(&producer, Term::Mu(_)));
 
                 Statement::Cut(Cut::new(producer, input, ty("Stream")))
@@ -1324,9 +1324,9 @@ mod tests {
             codata_types: &result.codata_types,
         };
 
-        let mut state = CompilationState::new(&result);
+        let mut state = FlatteningState::new(&result);
 
-        let case = compile_match(
+        let case = flatten_match(
             &NestedXCase {
                 prdcns: Cns,
                 clauses: vec![],
@@ -1337,7 +1337,7 @@ mod tests {
         )
         .unwrap();
 
-        let new = compile_match(
+        let new = flatten_match(
             &NestedXCase {
                 prdcns: Prd,
                 clauses: vec![],
@@ -1395,7 +1395,7 @@ mod tests {
             codata_types: &original.codata_types,
         };
 
-        let mut state = CompilationState::new(&original);
+        let mut state = FlatteningState::new(&original);
 
         let case = NestedXCase {
             prdcns: Cns,
@@ -1404,7 +1404,7 @@ mod tests {
         };
 
         assert_eq!(
-            compile_match(&case, &signature, &mut state),
+            flatten_match(&case, &signature, &mut state),
             Err(PatternError::ExpectedDataType {
                 found: ty("Stream"),
             }),
@@ -1417,7 +1417,7 @@ mod tests {
         };
 
         assert_eq!(
-            compile_match(&new, &signature, &mut state),
+            flatten_match(&new, &signature, &mut state),
             Err(PatternError::ExpectedCodataType { found: ty("Nat") }),
         );
     }
@@ -1456,7 +1456,7 @@ mod tests {
             (0, observation("head", sink()), 30),
             (1, observation("tail", observation("head", sink())), 30),
         ] {
-            let compiled = compile_outer(&source, |consumer| {
+            let compiled = flatten_outer(&source, |consumer| {
                 let Term::XCase(case) = &consumer else {
                     panic!("Expected a direct case")
                 };

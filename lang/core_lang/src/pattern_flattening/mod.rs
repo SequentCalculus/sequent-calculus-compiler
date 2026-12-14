@@ -1,7 +1,7 @@
 //! Compilation of nested Core matches into flat Core.
 
-pub mod compile;
 pub mod failure;
+pub mod flatten;
 pub mod irrefutable;
 pub mod matrix;
 pub mod specialize;

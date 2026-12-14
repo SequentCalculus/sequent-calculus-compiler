@@ -59,7 +59,7 @@ pub fn specialize(xtor_name: &Identifier, matrix: &Matrix) -> Matrix {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pattern_compilation::matrix::Row;
+    use crate::pattern_flattening::matrix::Row;
     use crate::syntax::*;
     use std::rc::Rc;
 
