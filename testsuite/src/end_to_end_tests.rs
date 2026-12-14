@@ -3,7 +3,7 @@ use super::fun_tests::{TestResult, TestType};
 
 use driver::Driver;
 
-use std::process::Command;
+use std::process::{Command, Output};
 use std::{fs::read_to_string, path::PathBuf};
 
 #[derive(Clone, serde::Deserialize)]
@@ -67,15 +67,16 @@ impl EndToEndTest {
         path
     }
 
-    pub fn compare_output(&self, result: Vec<u8>) -> TestResult {
+    pub fn compare_output(&self, result: Output) -> TestResult {
         let expected_u8 = self.config.expected.clone().into_bytes();
-        let fail_msg = if result == expected_u8 {
+        let fail_msg = if result.stdout == expected_u8 {
             None
         } else {
-            let found_str = String::from_utf8(result.clone()).unwrap_or(format!("{:?}", result));
+            let found_str =
+                String::from_utf8(result.stdout.clone()).unwrap_or(format!("{:?}", result));
             Some(format!(
-                "Test {} did not give expected result: expected {:?}, got {:?}. ",
-                self.name, self.config.expected, found_str
+                "Test {} did not give expected result: expected {:?}, got {:?}. Stderr: {:?}, Status: {:?}",
+                self.name, self.config.expected, found_str, result.stderr, result.status
             ))
         };
         TestResult::new(self.name.clone(), TestType::Compile, fail_msg)
@@ -98,7 +99,7 @@ impl EndToEndTest {
             command.arg(arg);
         }
         let result = match command.output() {
-            Ok(res) => res.stdout,
+            Ok(res) => res,
             Err(err) => return self.to_fail(err),
         };
 
@@ -118,7 +119,7 @@ impl EndToEndTest {
             command.arg(arg);
         }
         let result = match command.output() {
-            Ok(res) => res.stdout,
+            Ok(res) => res,
             Err(err) => return self.to_fail(err),
         };
 
@@ -128,14 +129,24 @@ impl EndToEndTest {
 
 pub fn run_tests(tests: &Vec<EndToEndTest>) -> Vec<TestResult> {
     let mut results = vec![];
-    let mut driver = Driver::new();
+    let mut opt_driver = Driver::new();
+    let mut no_opt_driver = Driver::new_with_opt_mode(optimizations::OptMode::None);
 
     for test in tests {
+        let mut no_opt_test = test.clone();
+        no_opt_test.name += " no-opt";
+
         #[cfg(target_arch = "aarch64")]
-        results.push(test.run_aarch64(&mut driver));
+        {
+            results.push(test.run_aarch64(&mut opt_driver));
+            results.push(no_opt_test.run_aarch64(&mut no_opt_driver));
+        }
 
         #[cfg(target_arch = "x86_64")]
-        results.push(test.run_x86_64(&mut driver));
+        {
+            results.push(test.run_x86_64(&mut opt_driver));
+            results.push(no_opt_test.run_x86_64(&mut no_opt_driver));
+        }
     }
 
     results

@@ -106,6 +106,10 @@ impl TypingContext {
         self.bindings.iter().map(|binding| binding.var.clone())
     }
 
+    pub fn iter_vars_mut(&mut self) -> impl Iterator<Item = &mut Identifier> {
+        self.bindings.iter_mut().map(|binding| &mut binding.var)
+    }
+
     /// This function picks fresh names for variables that are duplicated in a context.
     /// - `context` is the context in which to pick fresh names.
     /// - `clashes` is the set of [`ID`]s of variables for which a fresh name must be picked if

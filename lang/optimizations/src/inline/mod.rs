@@ -1,33 +1,29 @@
-use std::collections::{HashMap, HashSet};
+use std::{cell::Cell, rc::Rc};
 
-use axcut::syntax::{Def, ID, Identifier, Statement};
-
+mod def;
+mod length;
 pub mod program;
 mod statements;
+pub(crate) mod uniquify_bound_vars;
 
-enum Mark {
-    Once,
-    Retain,
+#[derive(Clone)]
+struct AllowedGrowth {
+    // Making use of Rc<Cell> makes budgets mutably shareable between branches/clauses
+    remaining: Rc<Cell<i32>>,
 }
 
-trait Occurrences {
-    fn label_occurrences(
-        &self,
-        defs: &HashMap<Identifier, Def>,
-        occurrences: &mut HashMap<Identifier, Mark>,
-    );
-}
+impl AllowedGrowth {
+    fn new(init: i32) -> AllowedGrowth {
+        AllowedGrowth {
+            remaining: Rc::new(Cell::new(init)),
+        }
+    }
 
-struct InlineResult {
-    result: Statement,
-    free_vars: HashSet<ID>,
-}
+    fn sub(&self, by: i32) {
+        self.remaining.replace(self.remaining.get() - by);
+    }
 
-trait Inline {
-    fn inline(
-        self,
-        retain: &mut Vec<Def>,
-        to_visit: &mut HashMap<Identifier, Def>,
-        occurrences: &HashMap<Identifier, Mark>,
-    ) -> InlineResult;
+    fn get(&self) -> i32 {
+        self.remaining.get()
+    }
 }
