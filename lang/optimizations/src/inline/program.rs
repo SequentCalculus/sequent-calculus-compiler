@@ -28,15 +28,31 @@ pub fn inline(
     prog: &mut Prog,
     usages: HashMap<Identifier, Usage>,
     dont_inline: &HashSet<Identifier>,
-    max_size: i32,
+    max_size: impl Fn(&Def) -> i32,
 ) {
     inline_used_once(prog, usages);
     inline_bfs(prog, dont_inline, max_size);
 }
 
+pub const DEFAULT_INLINE_GROWTH_FACTOR: i32 = 5;
+pub const DEFAULT_MIN_INLINE_GROWTH: i32 = 0;
+
+pub fn default_max_inline_size(def: &Def) -> i32 {
+    relative_max_inline_size(def, DEFAULT_INLINE_GROWTH_FACTOR, DEFAULT_MIN_INLINE_GROWTH)
+}
+
+pub fn relative_max_inline_size(def: &Def, factor: i32, min_growth: i32) -> i32 {
+    let len = def.body.len();
+    (factor * len).max(len + min_growth)
+}
+
 /// Inlines calls in BFS order into every definition not in `dont_inline`, as long as the length
-/// of the definition's body does not exceed `max_size`.
-pub fn inline_bfs(prog: &mut Prog, dont_inline: &HashSet<Identifier>, max_size: i32) {
+/// of the definition's body does not exceed `max_size(def)`.
+pub fn inline_bfs(
+    prog: &mut Prog,
+    dont_inline: &HashSet<Identifier>,
+    max_size: impl Fn(&Def) -> i32,
+) {
     prog.use_defs_and_max_id(|mut defs, mut max_id| {
         let mut def_map: HashMap<Identifier, DefWithLen> = HashMap::with_capacity(defs.len());
         for (i, def) in defs.iter().enumerate() {
@@ -47,7 +63,8 @@ pub fn inline_bfs(prog: &mut Prog, dont_inline: &HashSet<Identifier>, max_size: 
         let original_defs = defs.clone();
         for def in defs.iter_mut() {
             let len = def_map[&def.name].len;
-            if !dont_inline.contains(&def.name) && !(len > max_size) {
+            let max_size = max_size(def);
+            if !dont_inline.contains(&def.name) && len <= max_size {
                 let allowed_growth = AllowedGrowth::new(max_size - len);
                 def::inline_bfs(def, &original_defs, &def_map, &mut max_id, allowed_growth);
             }
@@ -163,17 +180,17 @@ mod tests {
         let inlined_r2 = || lit!(4, id!("z", 13), exit!(id!("z", 13)));
         let cases = [
             // budget for one inlining: only the first branch at depth 1
-            (4, ife!(x(), inlined_l(), call!(id!("r"), [bind!(x())]))),
+            (1, ife!(x(), inlined_l(), call!(id!("r"), [bind!(x())]))),
             // budget for two inlinings: both branches at depth 1, none at depth 2
-            (5, ife!(x(), inlined_l(), inlined_r())),
+            (2, ife!(x(), inlined_l(), inlined_r())),
             // budget for three inlinings: depth 2 of the first branch
             (
-                6,
+                3,
                 ife!(x(), lit!(1, id!("y", 10), inlined_l2()), inlined_r()),
             ),
             // budget for everything
             (
-                7,
+                4,
                 ife!(
                     x(),
                     lit!(1, id!("y", 10), inlined_l2()),
@@ -181,9 +198,11 @@ mod tests {
                 ),
             ),
         ];
-        for (limit, expected_body) in cases {
+        for (min_growth, expected_body) in cases {
             let mut prog = branching_prog();
-            inline_bfs(&mut prog, &HashSet::new(), limit);
+            inline_bfs(&mut prog, &HashSet::new(), |def| {
+                relative_max_inline_size(def, 1, min_growth)
+            });
             let expected_main = def!(id!("main"), [bind!(x())], expected_body);
             assert_alpha_eq(&prog.defs[..1], &[expected_main]);
         }
@@ -216,19 +235,18 @@ mod tests {
             )
         );
         let original = prog!([main, f]);
-        for limit in 0..40 {
+        for factor in 1..40 {
             let mut prog = original.clone();
-            inline_bfs(&mut prog, &HashSet::new(), limit);
+            inline_bfs(&mut prog, &HashSet::new(), |def| {
+                relative_max_inline_size(def, factor, 0)
+            });
             for (def, original_def) in prog.defs.iter().zip(&original.defs) {
-                assert!(def.body.len() <= limit.max(original_def.body.len()));
+                assert!(def.body.len() <= factor * original_def.body.len());
             }
-            // every inlining of `f` replaces a call by a body of length 5, so it grows main by 4
-            let expected_len = if limit < 1 {
-                1
-            } else {
-                1 + 4 * ((limit - 1) / 4)
-            };
-            assert_eq!(prog.defs[0].body.len(), expected_len, "limit {limit}");
+            // main has length 1, so its limit is `factor`, and every inlining of `f` replaces a
+            // call by a body of length 5, so it grows main by 4
+            let expected_len = 1 + 4 * ((factor - 1) / 4);
+            assert_eq!(prog.defs[0].body.len(), expected_len, "factor {factor}");
         }
     }
 
@@ -269,9 +287,11 @@ mod tests {
             // `a` and `b` cost nothing, so the budget for one growth suffices to inline `c`
             (2, sub!(y(), x(), id!("r", 10), exit!(id!("r", 10))).into()),
         ];
-        for (limit, expected_body) in cases {
+        for (factor, expected_body) in cases {
             let mut prog = chain_prog();
-            inline_bfs(&mut prog, &HashSet::new(), limit);
+            inline_bfs(&mut prog, &HashSet::new(), |def| {
+                relative_max_inline_size(def, factor, 0)
+            });
             let expected_main = def!(id!("main"), [bind!(x()), bind!(y())], expected_body);
             assert_alpha_eq(&prog.defs[..1], &[expected_main]);
         }
@@ -290,7 +310,9 @@ mod tests {
             call!(id!("f"), [bind!(id!("y", 2))])
         );
         let mut prog = prog!([main.clone(), f.clone()], [], 2);
-        inline_bfs(&mut prog, &HashSet::new(), 100);
+        inline_bfs(&mut prog, &HashSet::new(), |def| {
+            relative_max_inline_size(def, 100, 0)
+        });
         assert_alpha_eq(&prog.defs, &[main, f]);
     }
 
@@ -313,7 +335,9 @@ mod tests {
             call!(id!("f"), [bind!(id!("z", 3))])
         );
         let mut prog = prog!([main.clone(), f.clone(), g.clone()], [], 3);
-        inline_bfs(&mut prog, &HashSet::new(), 100);
+        inline_bfs(&mut prog, &HashSet::new(), |def| {
+            relative_max_inline_size(def, 100, 0)
+        });
         // the chain is followed until it closes the cycle (main -> f -> g), then the body of `g`
         // is inlined once, which leaves main calling `f` without inlining any further
         assert_alpha_eq(&prog.defs, &[main, f, g]);
