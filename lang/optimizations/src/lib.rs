@@ -36,10 +36,12 @@ pub fn optimize(prog: &mut Prog, mode: &OptMode) {
                 .map(|def| (def.name.clone(), default_max_inline_size(def)))
                 .collect();
             let max_size = |def: &Def| {
-                max_sizes
-                    .get(&def.name)
-                    .copied()
-                    .unwrap_or_else(|| default_max_inline_size(def))
+                max_sizes.get(&def.name).cloned().unwrap_or_else(|| {
+                    panic!(
+                        "Trying to inline into {:?} which was not originally in the program!",
+                        def.name
+                    )
+                })
             };
             for _run in 0..*passes {
                 let usages = remove_dead_code(prog);

@@ -62,11 +62,13 @@ pub fn inline_bfs(
 
         let original_defs = defs.clone();
         for def in defs.iter_mut() {
-            let len = def_map[&def.name].len;
-            let max_size = max_size(def);
-            if !dont_inline.contains(&def.name) && len <= max_size {
-                let allowed_growth = AllowedGrowth::new(max_size - len);
-                def::inline_bfs(def, &original_defs, &def_map, &mut max_id, allowed_growth);
+            if !dont_inline.contains(&def.name) {
+                let len = def_map[&def.name].len;
+                let max_size = max_size(def);
+                if len <= max_size {
+                    let allowed_growth = AllowedGrowth::new(max_size - len);
+                    def::inline_bfs(def, &original_defs, &def_map, &mut max_id, allowed_growth);
+                }
             }
         }
 
