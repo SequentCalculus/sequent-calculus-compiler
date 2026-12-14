@@ -2,8 +2,10 @@
 
 pub mod arguments;
 pub mod context;
+pub mod copatterns;
 pub mod declarations;
 pub mod names;
+pub mod patterns;
 pub mod program;
 pub mod terms;
 pub mod types;
