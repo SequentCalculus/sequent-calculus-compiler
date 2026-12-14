@@ -66,7 +66,7 @@ pub enum TypingError {
     /// More than one top-level definition has the same identifier.
     DuplicateDefinition { name: Identifier },
     /// A nested match reached the checker for flat Core.
-    NestedMatchNotCompiled,
+    NestedMatchNotFlattened,
 }
 
 /// Wraps pattern errors so they can propagate through Core checking with '?'.
@@ -400,7 +400,7 @@ fn check_term<C: Chi>(
             check_arguments(&xtor.args, &omega, context, signature)
         }
         Term::XCase(xcase) => check_flat_xcase(xcase, context, signature),
-        Term::NestedXCase(_) => Err(TypingError::NestedMatchNotCompiled),
+        Term::NestedXCase(_) => Err(TypingError::NestedMatchNotFlattened),
         // Literal types are fixed to I64 - the outer annotation check is sufficient.
         Term::Literal(_) => Ok(()),
         Term::Op(op) => {

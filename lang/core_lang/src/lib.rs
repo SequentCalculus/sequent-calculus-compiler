@@ -3,7 +3,7 @@
 //! [focused](traits::focus::Focusing) fragment of Core, where only (co)variables are allowed in
 //! argument positions.
 
-pub mod pattern_compilation;
+pub mod pattern_flattening;
 pub mod pattern_typing;
 pub mod syntax;
 pub mod traits;
@@ -15,7 +15,10 @@ pub mod test_common {
     extern crate self as core_lang;
     use core_macros::{covar, id, var};
 
-    pub fn example_subst() -> (Vec<(Identifier, Term<Prd>)>, Vec<(Identifier, Term<Cns>)>) {
+    type IdentifierTermPrd = Vec<(Identifier, Term<Prd>)>;
+    type IdentifierTermCns = Vec<(Identifier, Term<Cns>)>;
+
+    pub fn example_subst() -> (IdentifierTermPrd, IdentifierTermCns) {
         let prod_subst = vec![(id!("x"), var!(id!("y")).into())];
         let cons_subst = vec![(id!("a"), covar!(id!("b")).into())];
         (prod_subst, cons_subst)

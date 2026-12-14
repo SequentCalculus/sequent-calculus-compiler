@@ -1136,27 +1136,27 @@ mod tests {
         for program in [case_program(), new_program()] {
             assert_eq!(
                 crate::typing::check_program(&program),
-                Err(crate::typing::TypingError::NestedMatchNotCompiled),
+                Err(crate::typing::TypingError::NestedMatchNotFlattened),
             );
         }
     }
 
     #[test]
-    #[should_panic(expected = "Nested matches must be compiled before focusing")]
+    #[should_panic(expected = "Nested matches must be flattened before focusing")]
     fn term_focusing_rejects_a_nested_case() {
         let mut max_id = 0;
         let _ = nested_case_term().focus(&mut max_id);
     }
 
     #[test]
-    #[should_panic(expected = "Nested matches must be compiled before focusing")]
+    #[should_panic(expected = "Nested matches must be flattened before focusing")]
     fn term_focusing_rejects_a_nested_new() {
         let mut max_id = 0;
         let _ = nested_new_term().focus(&mut max_id);
     }
 
     #[test]
-    #[should_panic(expected = "Nested matches must be compiled before focusing")]
+    #[should_panic(expected = "Nested matches must be flattened before focusing")]
     fn term_binding_rejects_a_nested_case() {
         let mut max_id = 0;
         let _ = nested_case_term().bind(
@@ -1166,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Nested matches must be compiled before focusing")]
+    #[should_panic(expected = "Nested matches must be flattened before focusing")]
     fn term_binding_rejects_a_nested_new() {
         let mut max_id = 0;
         let _ = nested_new_term().bind(

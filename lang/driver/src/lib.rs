@@ -218,8 +218,8 @@ impl Driver {
         }
 
         let uniquified = self.uniquified(path)?;
-        let flat = core_lang::pattern_compilation::traverse::compile_program(uniquified)
-            .map_err(DriverError::PatternCompilationError)?;
+        let flat = core_lang::pattern_flattening::traverse::flatten_program(uniquified)
+            .map_err(DriverError::PatternFlatteningError)?;
         core_lang::typing::check_program(&flat).map_err(DriverError::CoreTypingError)?;
         let focused = flat.focus();
         self.focused.insert(path.clone(), focused.clone());
@@ -645,7 +645,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(DriverError::PatternCompilationError(
+            Err(DriverError::PatternFlatteningError(
                 PatternError::ExpectedDataType { found }
             )) if found == Ty::Decl(id("Nat"))
         ));

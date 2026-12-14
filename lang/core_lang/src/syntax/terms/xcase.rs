@@ -166,6 +166,8 @@ mod tests {
     }
 
     fn example_cocase() -> XCase<Prd> {
+        // Keep the conversion as a workaround for a rust-analyzer false positive.
+        #[allow(clippy::useless_conversion)]
         cocase!(
             [
                 clause!(
@@ -182,6 +184,8 @@ mod tests {
     }
 
     fn example_case() -> XCase<Cns> {
+        // Keep the conversion as a workaround for a rust-analyzer false positive.
+        #[allow(clippy::useless_conversion)]
         case!(
             [
                 clause!(Cns, id!("Nil"), [], cut!(var!(id!("x")), covar!(id!("a")))),

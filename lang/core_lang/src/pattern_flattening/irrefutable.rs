@@ -60,7 +60,7 @@ pub fn remove_irrefutable_column(subject: &Subject, matrix: &Matrix) -> Matrix {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pattern_compilation::matrix::{Row, Subject};
+    use crate::pattern_flattening::matrix::{Row, Subject};
     use crate::syntax::statements::print::PrintI64;
     use crate::syntax::*;
     use std::rc::Rc;

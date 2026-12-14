@@ -5,7 +5,7 @@ use super::matrix::atoms;
 use std::collections::BTreeSet;
 
 use crate::{
-    pattern_compilation::failure::{FailureTarget, free_context},
+    pattern_flattening::failure::{FailureTarget, free_context},
     syntax::{
         Arguments, Call, Chirality, Cns, ContextBinding, Def, ID, Identifier, Prd, Prog, Statement,
         Term, TypingContext, XVar, fresh_identifier,
@@ -18,7 +18,7 @@ use crate::{
 /// Tracks fresh local IDs, reserved definition names and generated
 /// top-level failure handlers.
 #[derive(Debug)]
-pub struct CompilationState {
+pub struct FlatteningState {
     /// Highest local identifier ID already allocated.
     pub max_id: ID,
     /// Next numeric suffix to try for a generated definition name.
@@ -29,7 +29,7 @@ pub struct CompilationState {
     pub generated_defs: Vec<Def>,
 }
 
-impl CompilationState {
+impl FlatteningState {
     /// Initializes compilation bookkeeping from an existing Core program.
     pub fn new(program: &Prog) -> Self {
         let mut given_defs = BTreeSet::new();
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn local_allocation_continues_after_existing_program_ids() {
         let program = program(&["main"]);
-        let mut state = CompilationState::new(&program);
+        let mut state = FlatteningState::new(&program);
 
         let first = state.fresh_local("x");
         let second = state.fresh_local("x");
@@ -241,7 +241,7 @@ mod tests {
     fn handler_names_skip_existing_names_and_are_not_reused() {
         let program = program(&["main", "match_fail_0", "match_fail_2"]);
         let snapshot = program.clone();
-        let mut state = CompilationState::new(&program);
+        let mut state = FlatteningState::new(&program);
 
         let first = state.fresh_def_name();
         let second = state.fresh_def_name();
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn fresh_context_preserves_field_order_types_and_chiralities() {
         let program = program(&["main"]);
-        let mut state = CompilationState::new(&program);
+        let mut state = FlatteningState::new(&program);
         let original = signature_context();
         let snapshot = original.clone();
 
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn repeated_context_copies_and_local_allocations_share_one_id_counter() {
         let program = program(&["main"]);
-        let mut state = CompilationState::new(&program);
+        let mut state = FlatteningState::new(&program);
         let context = signature_context();
 
         let before = state.fresh_local("number");
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn handler_name_allocation_does_not_consume_local_ids() {
         let program = program(&["main", "match_fail_0"]);
-        let mut state = CompilationState::new(&program);
+        let mut state = FlatteningState::new(&program);
 
         let first_handler = state.fresh_def_name();
         let local = state.fresh_local("x");
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn empty_context_does_not_allocate_a_subject_binder() {
         let program = program(&["main"]);
-        let mut state = CompilationState::new(&program);
+        let mut state = FlatteningState::new(&program);
 
         let fresh = state.fresh_context(&TypingContext::default());
 
@@ -344,7 +344,7 @@ mod tests {
 #[cfg(test)]
 mod lifting_tests {
     use super::*;
-    use crate::pattern_compilation::failure::{FailureTarget, free_context};
+    use crate::pattern_flattening::failure::{FailureTarget, free_context};
     use crate::syntax::arguments::Argument;
     use crate::syntax::statements::print::PrintI64;
     use crate::syntax::*;
@@ -486,7 +486,7 @@ mod lifting_tests {
 
     fn assert_rewritten_program_is_well_typed(
         original: &Prog,
-        state: &CompilationState,
+        state: &FlatteningState,
         target: &FailureTarget,
     ) {
         assert_eq!(crate::typing::check_program(original), Ok(()));
@@ -503,7 +503,7 @@ mod lifting_tests {
     fn lifting_passes_original_atoms_and_renames_all_free_occurrences() {
         let body = print(p("a", 1), cut(p("a", 1), c("k", 3)));
         let original = program(body.clone());
-        let mut state = CompilationState::new(&original);
+        let mut state = FlatteningState::new(&original);
 
         let target = state.lift_failure(body.clone());
         let call = as_call(&target);
@@ -537,7 +537,7 @@ mod lifting_tests {
     fn closed_fallback_needs_no_parameters_or_arguments() {
         let body = exit(7);
         let original = program(body.clone());
-        let mut state = CompilationState::new(&original);
+        let mut state = FlatteningState::new(&original);
 
         let target = state.lift_failure(body.clone());
         let call = as_call(&target);
@@ -584,7 +584,7 @@ mod lifting_tests {
         });
 
         let original = program(body.clone());
-        let mut state = CompilationState::new(&original);
+        let mut state = FlatteningState::new(&original);
 
         let target = state.lift_failure(body.clone());
         let call = as_call(&target);
@@ -612,7 +612,7 @@ mod lifting_tests {
 
         let body = print(p("a", 1), cut(integer(0), inner));
         let original = program(body.clone());
-        let mut state = CompilationState::new(&original);
+        let mut state = FlatteningState::new(&original);
 
         let target = state.lift_failure(body.clone());
         let call = as_call(&target);
@@ -635,7 +635,7 @@ mod lifting_tests {
 
         let body = cut(inner, c("k", 3));
         let original = program(body.clone());
-        let mut state = CompilationState::new(&original);
+        let mut state = FlatteningState::new(&original);
 
         let target = state.lift_failure(body.clone());
         let call = as_call(&target);
@@ -651,7 +651,7 @@ mod lifting_tests {
     fn lifting_a_handler_call_forwards_its_dependencies() {
         let body = cut(p("a", 1), c("k", 3));
         let original = program(body.clone());
-        let mut state = CompilationState::new(&original);
+        let mut state = FlatteningState::new(&original);
 
         let first = state.lift_failure(body.clone());
         let second = state.lift_failure(first.emit());
@@ -683,7 +683,7 @@ mod lifting_tests {
             body: exit(0),
         });
 
-        let mut state = CompilationState::new(&original);
+        let mut state = FlatteningState::new(&original);
 
         let first = state.lift_failure(body.clone());
         let second = state.lift_failure(body);
@@ -711,7 +711,7 @@ mod lifting_tests {
         let target = FailureTarget::Impossible;
         let emitted = target.emit();
         let original = program(exit(0));
-        let state = CompilationState::new(&original);
+        let state = FlatteningState::new(&original);
 
         let Statement::Exit(exit) = &emitted else {
             panic!("Expected an exit for the impossible failure target");

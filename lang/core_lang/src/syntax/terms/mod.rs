@@ -210,7 +210,7 @@ impl Focusing for Term<Prd> {
             Term::Mu(mu) => mu.focus(max_id).into(),
             Term::Xtor(xtor) => xtor.focus(max_id),
             Term::XCase(xcase) => xcase.focus(max_id).into(),
-            Term::NestedXCase(_) => panic!("Nested matches must be compiled before focusing"),
+            Term::NestedXCase(_) => panic!("Nested matches must be flattened before focusing"),
         }
     }
 }
@@ -223,7 +223,7 @@ impl Focusing for Term<Cns> {
             Term::Mu(mu) => mu.focus(max_id).into(),
             Term::Xtor(xtor) => xtor.focus(max_id),
             Term::XCase(xcase) => xcase.focus(max_id).into(),
-            Term::NestedXCase(_) => panic!("Nested matches must be compiled before focusing"),
+            Term::NestedXCase(_) => panic!("Nested matches must be flattened before focusing"),
         }
     }
 }
@@ -237,7 +237,7 @@ impl Bind for Term<Prd> {
             Term::Mu(mu) => mu.bind(k, max_id),
             Term::Xtor(xtor) => xtor.bind(k, max_id),
             Term::XCase(xcase) => xcase.bind(k, max_id),
-            Term::NestedXCase(_) => panic!("Nested matches must be compiled before focusing"),
+            Term::NestedXCase(_) => panic!("Nested matches must be flattened before focusing"),
         }
     }
 }
@@ -249,7 +249,7 @@ impl Bind for Term<Cns> {
             Term::Mu(mu) => mu.bind(k, max_id),
             Term::Xtor(xtor) => xtor.bind(k, max_id),
             Term::XCase(xcase) => xcase.bind(k, max_id),
-            Term::NestedXCase(_) => panic!("Nested matches must be compiled before focusing"),
+            Term::NestedXCase(_) => panic!("Nested matches must be flattened before focusing"),
         }
     }
 }
