@@ -155,3 +155,126 @@ impl Lifter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use axcut_macros::{bind, clause, cns, def, exit, id, lit, prd, sum, switch, ty};
+    use super::*;
+
+    #[test]
+    fn lifts_global_switch() {
+        #[rustfmt::skip]
+        let clause_a = clause!(id!("A", 1), [],
+            lit!(1, id!("y", 2),
+            sum!(id!("y", 2), id!("n", 3), id!("r", 4),
+            exit!(id!("r", 4))))
+        );
+        #[rustfmt::skip]
+        let lifted_clause_a = def!(id!("lifted_clause", 1), [(bind!(id!("n", 5)))],
+            lit!(1, id!("y", 6),
+            sum!(id!("y", 6), id!("n", 5), id!("r", 7),
+            exit!(id!("r", 7))))
+        );
+        let clause_b = || clause!(id!("B", 8), [], exit!(id!("n", 3)));
+        #[rustfmt::skip]
+        let clause_c = clause!(id!("C", 9), [bind!(id!("c", 10))],
+            sum!(id!("c", 10), id!("n", 3), id!("z", 11),
+            exit!(id!("z", 11)))
+        );
+
+        let t = || ty!(id!("T"));
+        let context = 
+        let switch = switch!(id!("x", 4), t(), [
+            clause_a,
+            clause_b(),
+            clause_c
+        ]);
+
+        let lifter = Lifter {
+            global_switches: HashMap::new(),
+            max_id: 12,
+            join_points: HashSet::new()
+        };
+        //let f = def!(id!("f", 2), [bind!(id!("n", 3)), bind!(id!("x", 4), prd!(), t())],
+        
+
+        let lifted_a = id!("lifted_clause", 100);
+        let lifted_e = id!("lifted_clause", 101);
+        let lifted_e_a = id!("lifted_clause", 102);
+        let expected = [
+            def!(
+                id!("f"),
+                [
+                    bind!(id!("x", 1), prd!(), t()),
+                    bind!(id!("n", 2)),
+                    bind!(id!("k", 3), cns!(), k())
+                ],
+                switch!(
+                    id!("x", 1),
+                    t(),
+                    [
+                        clause!(id!("A"), [], call!(lifted_a.clone(), [bind!(id!("n", 2))])),
+                        clause!(id!("B"), [], exit!(id!("n", 2))),
+                        clause!(
+                            id!("C"),
+                            [],
+                            invoke!(id!("k", 3), id!("Ret"), k(), [bind!(id!("n", 2))])
+                        ),
+                        clause!(
+                            id!("D"),
+                            [],
+                            call!(
+                                id!("f"),
+                                [
+                                    bind!(id!("x", 1), prd!(), t()),
+                                    bind!(id!("n", 2)),
+                                    bind!(id!("k", 3), cns!(), k())
+                                ]
+                            )
+                        ),
+                        clause!(
+                            id!("E"),
+                            [bind!(id!("m", 6), prd!(), t())],
+                            call!(
+                                lifted_e.clone(),
+                                [bind!(id!("m", 6), prd!(), t()), bind!(id!("n", 2))]
+                            )
+                        )
+                    ]
+                )
+            ),
+            def!(
+                lifted_a,
+                [bind!(id!("n", 10))],
+                lit!(
+                    1,
+                    id!("y", 11),
+                    sum!(
+                        id!("y", 11),
+                        id!("n", 10),
+                        id!("r", 12),
+                        exit!(id!("r", 12))
+                    )
+                )
+            ),
+            def!(
+                lifted_e_a.clone(),
+                [],
+                lit!(2, id!("y", 13), exit!(id!("y", 13)))
+            ),
+            def!(
+                lifted_e,
+                [bind!(id!("m", 14), prd!(), t()), bind!(id!("n", 15))],
+                switch!(
+                    id!("m", 14),
+                    t(),
+                    [
+                        clause!(id!("A"), [], call!(lifted_e_a, [])),
+                        clause!(id!("B"), [], exit!(id!("n", 15)))
+                    ]
+                )
+            ),
+        ];
+        assert_eliminated(prog, &expected);
+    }
+}
