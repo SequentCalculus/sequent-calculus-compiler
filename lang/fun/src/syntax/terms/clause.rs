@@ -11,10 +11,9 @@ use crate::traits::*;
 
 use std::collections::HashSet;
 
-/// This struct defines a clause in a match or a comatch in Fun. It consists of a
-/// [polarity](Polarity) that determines whether it is in a match (of a data type) or a comatch
-/// (of a codata type), of a name of the corresponding xtor, of the context it binds for the
-/// arguments, and of the body.
+/// This struct defines a clause in a match or a comatch in Fun. It consists of the
+/// head of the clause, which is eiter a pattern or a copattern, of the context it
+/// binds, and of the body.
 ///
 /// Example:
 /// ```text
@@ -23,36 +22,28 @@ use std::collections::HashSet;
 /// Matches the constructor `Cons` with arguments `x` and `xs` that can be used in the body.
 #[derive(Derivative, Debug, Clone)]
 #[derivative(PartialEq, Eq)]
-pub struct Clause {
+pub struct Clause<H> {
     /// The source location
     #[derivative(PartialEq = "ignore")]
     pub span: SourceSpan,
-    /// Whether we have a clause of a match or comatch
-    pub pol: Polarity,
-    /// The name of the xtor
-    pub xtor: Name,
-    /// The names (without types) to which the arguments of the xtor are bound
-    pub context_names: NameContext,
-    /// The bindings (with types) to which the arguments of the xtor are bound
+    /// Head of the clause - either a pattern or copattern
+    pub head: H,
+    /// The typed bindings introduced by the entire clause head
     pub context: TypingContext,
-    /// The body of the pattern
+    /// The expression evaluated when this clause is selected
     pub body: Term,
 }
 
-impl OptTyped for Clause {
+impl<H> OptTyped for Clause<H> {
     fn get_type(&self) -> Option<Ty> {
         self.body.get_type()
     }
 }
 
-impl Print for Clause {
+impl<H: Print> Print for Clause<H> {
     fn print<'a>(&'a self, cfg: &PrintCfg, alloc: &'a Alloc<'a>) -> Builder<'a> {
-        let xtor = match self.pol {
-            Polarity::Data => alloc.ctor(&self.xtor),
-            Polarity::Codata => alloc.dtor(&self.xtor),
-        };
-        xtor.append(self.context_names.print(cfg, alloc))
-            .append(alloc.space())
+        let head = self.head.print(cfg, alloc);
+        head.append(alloc.space())
             .append(FAT_ARROW)
             .align()
             .append(alloc.line())
@@ -61,8 +52,8 @@ impl Print for Clause {
     }
 }
 
-pub fn print_clauses<'a>(
-    clauses: &'a [Clause],
+pub fn print_clauses<'a, H: Print>(
+    clauses: &'a [Clause<H>],
     cfg: &PrintCfg,
     alloc: &'a Alloc<'a>,
 ) -> Builder<'a> {
@@ -94,11 +85,9 @@ pub fn print_clauses<'a>(
     }
 }
 
-impl UsedBinders for Clause {
+impl<H: UsedBinders> UsedBinders for Clause<H> {
     fn used_binders(&self, used: &mut HashSet<Var>) {
-        for binding in &self.context_names.bindings {
-            used.insert(binding.clone());
-        }
+        self.head.used_binders(used);
         self.body.used_binders(used);
     }
 }

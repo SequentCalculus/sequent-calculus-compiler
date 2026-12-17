@@ -5,8 +5,10 @@ use miette::SourceSpan;
 use printer::tokens::NEW;
 use printer::*;
 
+use crate::syntax::copatterns::Copattern;
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::copatterns;
 use crate::typing::*;
 
 use std::collections::HashSet;
@@ -25,8 +27,8 @@ pub struct New {
     /// The source location
     #[derivative(PartialEq = "ignore")]
     pub span: SourceSpan,
-    /// The list of clauses
-    pub clauses: Vec<Clause>,
+    /// Clauses in source order, each headed by a non-empty observation path.
+    pub clauses: Vec<Clause<Copattern>>,
     /// The (inferred) type of the term
     pub ty: Option<Ty>,
 }
@@ -52,6 +54,12 @@ impl From<New> for Term {
     }
 }
 
+/// Checks a comatch against its expected codata type.
+///
+/// Checks clause heads in source order and extends the outer context
+/// with each head's bindings when checking its body.
+/// Each body's expected type is determined by the final observation.
+/// Coverage must be checked separately.
 impl Check for New {
     fn check(
         mut self,
@@ -59,6 +67,9 @@ impl Check for New {
         context: &TypingContext,
         expected: &Ty,
     ) -> Result<Self, Error> {
+        // Validate the expected type and create its monomorphic instance if needed.
+        expected.check(&Some(self.span), symbol_table)?;
+
         let (name, type_args) = match expected {
             Ty::I64 { .. } => {
                 return Err(Error::ExpectedI64ForNew { span: self.span });
@@ -68,11 +79,10 @@ impl Check for New {
             } => (name, type_args),
         };
 
-        // the name of the instance of the data type in the symbol table, the instance must exists
-        // already
+        // Look up the instantiated type and require a codata declaration.
         let type_name = name.clone() + &type_args.print_to_string(None);
-        let expected_dtors = match symbol_table.types.get(&type_name) {
-            Some((Polarity::Codata, _type_args, dtors)) => dtors.clone(),
+        match symbol_table.types.get(&type_name) {
+            Some((Polarity::Codata, _, _)) => {}
             Some((Polarity::Data, _, _)) => {
                 return Err(Error::ExpectedDataForNew {
                     span: self.span,
@@ -87,59 +97,28 @@ impl Check for New {
             }
         };
 
+        // Preserve source order because clause selection follows first-match priority.
         let mut new_clauses = vec![];
-        for dtor in expected_dtors {
-            // the name of the constructor in the symbol table for the instantiated data type
-            let dtor_name = dtor.clone() + &type_args.print_to_string(None);
-            let mut clause = if let Some(position) =
-                self.clauses.iter().position(|clause| clause.xtor == dtor)
-            {
-                self.clauses.swap_remove(position)
-            } else {
-                return Err(Error::MissingDtorInNew {
-                    span: self.span,
-                    dtor: dtor.clone(),
-                });
-            };
-            match symbol_table.dtors.get(&dtor_name) {
-                None => {
-                    return Err(Error::Undefined {
-                        span: Some(self.span),
-                        name: dtor_name.clone(),
-                    });
-                }
-                Some((dtor_args, dtor_ret_ty)) => {
-                    clause.context_names.no_dups(&dtor_name)?;
-                    let context_clause = clause.context_names.add_types(dtor_args)?;
+        for mut clause in self.clauses {
+            // The head determines its bindings and the expected type of this clause's body.
+            let (annotated_head, delta, body_ty) =
+                copatterns::check_copattern(clause.head, expected, symbol_table)?;
 
-                    let mut new_context = context.clone();
-                    new_context
-                        .bindings
-                        .append(&mut context_clause.bindings.clone());
+            // Give this body access to outer bindings and all bindings introduced by its head.
+            let mut clause_context = context.clone();
+            clause_context.bindings.extend(delta.bindings.clone());
 
-                    clause.context = context_clause;
-                    clause.body =
-                        clause
-                            .body
-                            .check(symbol_table, &new_context, &dtor_ret_ty.clone())?;
-                    new_clauses.push(clause);
-                }
-            }
+            clause.body = clause.body.check(symbol_table, &clause_context, &body_ty)?;
+            // Store only the head's introduced bindings in the clause.
+            clause.context = delta;
+            clause.head = annotated_head;
+
+            new_clauses.push(clause);
         }
 
-        if !self.clauses.is_empty() {
-            return Err(Error::UnexpectedDtorsInNew {
-                span: self.span,
-                dtors: self
-                    .clauses
-                    .iter()
-                    .map(|clause| clause.xtor.clone())
-                    .collect::<Vec<_>>()
-                    .print_to_string(None),
-            });
-        }
         self.clauses = new_clauses;
 
+        // The comatch has the input codata type shared by all clause heads.
         self.ty = Some(expected.clone());
         Ok(self)
     }
@@ -153,33 +132,33 @@ impl UsedBinders for New {
 
 #[cfg(test)]
 mod test {
-    use printer::Print;
-
+    use super::*;
     use crate::parser::fun;
     use crate::syntax::util::dummy_span;
-    use crate::syntax::*;
     use crate::test_common::*;
-    use crate::typing::*;
+
+    fn lpair_i64() -> Ty {
+        Ty::mk_decl("LPair", TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()]))
+    }
+
+    fn fun_i64() -> Ty {
+        Ty::mk_decl("Fun", TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()]))
+    }
 
     #[test]
     fn check_lpair() {
-        let mut symbol_table = symbol_table_lpair();
         let result = New {
             span: dummy_span(),
             clauses: vec![
                 Clause {
                     span: dummy_span(),
-                    pol: Polarity::Codata,
-                    xtor: "fst".to_owned(),
-                    context_names: NameContext::default(),
+                    head: destructor_pattern("fst", vec![], None),
                     context: TypingContext::default(),
                     body: Lit::mk(1).into(),
                 },
                 Clause {
                     span: dummy_span(),
-                    pol: Polarity::Codata,
-                    xtor: "snd".to_owned(),
-                    context_names: NameContext::default(),
+                    head: destructor_pattern("snd", vec![], None),
                     context: TypingContext::default(),
                     body: Lit::mk(2).into(),
                 },
@@ -187,74 +166,77 @@ mod test {
             ty: None,
         }
         .check(
-            &mut symbol_table,
+            &mut symbol_table_lpair(),
             &TypingContext::default(),
-            &Ty::mk_decl("LPair", TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()])),
+            &lpair_i64(),
         )
         .unwrap();
+
         let expected = New {
             span: dummy_span(),
             clauses: vec![
                 Clause {
                     span: dummy_span(),
-                    pol: Polarity::Codata,
-                    xtor: "fst".to_owned(),
-                    context_names: NameContext::default(),
+                    head: destructor_pattern("fst", vec![], Some(lpair_i64())),
                     context: TypingContext::default(),
                     body: Lit::mk(1).into(),
                 },
                 Clause {
                     span: dummy_span(),
-                    pol: Polarity::Codata,
-                    xtor: "snd".to_owned(),
-                    context_names: NameContext::default(),
+                    head: destructor_pattern("snd", vec![], Some(lpair_i64())),
                     context: TypingContext::default(),
                     body: Lit::mk(2).into(),
                 },
             ],
-            ty: Some(Ty::mk_decl(
-                "LPair",
-                TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()]),
-            )),
+            ty: Some(lpair_i64()),
         };
-        assert_eq!(result, expected)
+
+        assert_eq!(result, expected);
     }
 
     #[test]
     fn check_fun() {
-        let mut ctx_names = NameContext::default();
-        ctx_names.bindings.push("x".to_string());
-        ctx_names.bindings.push("a".to_string());
-        let mut ctx = TypingContext::default();
-        ctx.add_var("x", Ty::mk_i64());
-        ctx.add_covar("a", Ty::mk_i64());
-        let mut symbol_table = symbol_table_fun();
+        let mut binders = TypingContext::default();
+        binders.add_var("x", Ty::mk_i64());
+        binders.add_covar("a", Ty::mk_i64());
+
         let result = New {
             span: dummy_span(),
             clauses: vec![Clause {
                 span: dummy_span(),
-                pol: Polarity::Codata,
-                xtor: "apply".to_owned(),
-                context_names: ctx_names.clone(),
+                head: destructor_pattern(
+                    "apply",
+                    vec![
+                        pattern_binder("x", None, None),
+                        pattern_binder("a", None, None),
+                    ],
+                    None,
+                ),
                 context: TypingContext::default(),
                 body: XVar::mk("x").into(),
             }],
             ty: None,
         }
         .check(
-            &mut symbol_table,
+            &mut symbol_table_fun(),
             &TypingContext::default(),
-            &Ty::mk_decl("Fun", TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()])),
+            &fun_i64(),
         )
         .unwrap();
+
         let expected = New {
             span: dummy_span(),
             clauses: vec![Clause {
                 span: dummy_span(),
-                pol: Polarity::Codata,
-                xtor: "apply".to_owned(),
-                context_names: ctx_names,
-                context: ctx,
+                head: destructor_pattern(
+                    "apply",
+                    vec![
+                        pattern_binder("x", Some(Prd), Some(Ty::mk_i64())),
+                        pattern_binder("a", Some(Cns), Some(Ty::mk_i64())),
+                    ],
+                    Some(fun_i64()),
+                ),
+                context: binders,
                 body: XVar {
                     span: dummy_span(),
                     var: "x".to_owned(),
@@ -263,35 +245,31 @@ mod test {
                 }
                 .into(),
             }],
-            ty: Some(Ty::mk_decl(
-                "Fun",
-                TypeArgs::mk(vec![Ty::mk_i64(), Ty::mk_i64()]),
-            )),
+            ty: Some(fun_i64()),
         };
-        assert_eq!(result, expected)
+
+        assert_eq!(result, expected);
     }
 
     #[test]
     fn check_new_fail() {
-        let mut symbol_table = symbol_table_fun();
         let result = New {
             span: dummy_span(),
             clauses: vec![Clause {
                 span: dummy_span(),
-                pol: Polarity::Codata,
-                xtor: "apply".to_owned(),
-                context_names: NameContext::default(),
+                head: destructor_pattern("apply", vec![], None),
                 context: TypingContext::default(),
                 body: Lit::mk(1).into(),
             }],
             ty: None,
         }
         .check(
-            &mut symbol_table,
+            &mut symbol_table_list_template(),
             &TypingContext::default(),
             &Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()])),
         );
-        assert!(result.is_err())
+
+        assert!(matches!(result, Err(Error::ExpectedDataForNew { .. })));
     }
 
     fn example_empty() -> New {
@@ -308,19 +286,15 @@ mod test {
             clauses: vec![
                 Clause {
                     span: dummy_span(),
-                    pol: Polarity::Codata,
-                    xtor: "head".to_owned(),
-                    context_names: NameContext::default(),
+                    head: destructor_pattern("head", vec![], None),
                     context: TypingContext::default(),
-                    body: Term::Lit(Lit::mk(2)),
+                    body: Lit::mk(2).into(),
                 },
                 Clause {
                     span: dummy_span(),
-                    pol: Polarity::Codata,
-                    xtor: "tail".to_owned(),
-                    context_names: NameContext::default(),
+                    head: destructor_pattern("tail", vec![], None),
                     context: TypingContext::default(),
-                    body: Term::Lit(Lit::mk(4)),
+                    body: Lit::mk(4).into(),
                 },
             ],
             ty: None,
@@ -332,7 +306,7 @@ mod test {
         assert_eq!(
             example_empty().print_to_string(Default::default()),
             "new { }"
-        )
+        );
     }
 
     #[test]
@@ -346,7 +320,7 @@ mod test {
         assert_eq!(
             example_stream().print_to_string(Default::default()),
             "new {\n    head => 2,\n    tail => 4\n}"
-        )
+        );
     }
 
     #[test]

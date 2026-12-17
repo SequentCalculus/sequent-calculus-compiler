@@ -12,7 +12,7 @@ pub mod test_common {
 
     use super::{
         syntax::{
-            context::{Chirality::Prd, NameContext, TypeContext, TypingContext},
+            context::{Chirality::Prd, TypeContext, TypingContext},
             declarations::{Codata, CtorSig, Data, Def, DtorSig, Polarity},
             terms::{BinOp, Call, Case, Clause, Lit, Op, XVar},
             types::{Ty, TypeArgs},
@@ -20,6 +20,48 @@ pub mod test_common {
         typing::symbol_table::SymbolTable,
     };
     use std::rc::Rc;
+
+    /// Builds a binder pattern with explicit optional annotations.
+    pub fn pattern_binder(
+        name: &str,
+        chi: Option<crate::syntax::Chirality>,
+        ty: Option<Ty>,
+    ) -> crate::syntax::patterns::Pattern {
+        crate::syntax::patterns::Pattern::XVar(XVar {
+            span: dummy_span(),
+            var: name.to_owned(),
+            chi,
+            ty,
+        })
+    }
+
+    /// Builds a constructor pattern for parser and typing expectations.
+    pub fn constructor_pattern(
+        name: &str,
+        args: crate::syntax::patterns::PatternVec,
+        ty: Option<Ty>,
+    ) -> crate::syntax::patterns::Pattern {
+        crate::syntax::patterns::Pattern::Constructor {
+            span: dummy_span(),
+            name: name.to_owned(),
+            args,
+            ty,
+        }
+    }
+
+    /// Builds a final destructor observation for parser and typing expectations.
+    pub fn destructor_pattern(
+        name: &str,
+        args: crate::syntax::patterns::PatternVec,
+        ty: Option<Ty>,
+    ) -> crate::syntax::copatterns::Copattern {
+        crate::syntax::copatterns::Copattern::Destructor {
+            span: dummy_span(),
+            name: name.to_owned(),
+            args,
+            ty,
+        }
+    }
 
     fn context_cons(type_param: &str) -> TypingContext {
         let mut ctx_cons = TypingContext::default();
@@ -32,13 +74,6 @@ pub mod test_common {
             ),
         );
         ctx_cons
-    }
-
-    fn context_cons_i64_names() -> NameContext {
-        let mut ctx_cons_names = NameContext::default();
-        ctx_cons_names.bindings.push("x".to_string());
-        ctx_cons_names.bindings.push("xs".to_string());
-        ctx_cons_names
     }
 
     fn context_cons_i64() -> TypingContext {
@@ -401,17 +436,20 @@ pub mod test_common {
                 clauses: vec![
                     Clause {
                         span: dummy_span(),
-                        pol: Polarity::Data,
-                        xtor: "Nil".to_owned(),
-                        context_names: NameContext::default(),
+                        head: constructor_pattern("Nil", vec![], None),
                         context: TypingContext::default(),
                         body: Lit::mk(1).into(),
                     },
                     Clause {
                         span: dummy_span(),
-                        pol: Polarity::Data,
-                        xtor: "Cons".to_owned(),
-                        context_names: context_cons_i64_names(),
+                        head: constructor_pattern(
+                            "Cons",
+                            vec![
+                                pattern_binder("x", None, None),
+                                pattern_binder("xs", None, None),
+                            ],
+                            None,
+                        ),
                         context: TypingContext::default(),
                         body: Op {
                             span: dummy_span(),
@@ -458,17 +496,28 @@ pub mod test_common {
                 clauses: vec![
                     Clause {
                         span: dummy_span(),
-                        pol: Polarity::Data,
-                        xtor: "Nil".to_owned(),
-                        context_names: NameContext::default(),
+                        head: constructor_pattern(
+                            "Nil",
+                            vec![],
+                            Some(Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()]))),
+                        ),
                         context: TypingContext::default(),
                         body: Lit::mk(1).into(),
                     },
                     Clause {
                         span: dummy_span(),
-                        pol: Polarity::Data,
-                        xtor: "Cons".to_owned(),
-                        context_names: context_cons_i64_names(),
+                        head: constructor_pattern(
+                            "Cons",
+                            vec![
+                                pattern_binder("x", Some(Prd), Some(Ty::mk_i64())),
+                                pattern_binder(
+                                    "xs",
+                                    Some(Prd),
+                                    Some(Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()]))),
+                                ),
+                            ],
+                            Some(Ty::mk_decl("List", TypeArgs::mk(vec![Ty::mk_i64()]))),
+                        ),
                         context: context_cons_i64(),
                         body: Op {
                             span: dummy_span(),
