@@ -252,4 +252,12 @@ pub enum Error {
         /// The provided type arguments
         type_args: String,
     },
+    /// Not able to infer scrutinee type
+    #[error("Cannot infer the scrutinee type. Add an explicit type annotation.")]
+    #[diagnostic(code("T-024"))]
+    CannotInferScrutineeType {
+        /// The source location
+        #[label]
+        span: Option<SourceSpan>,
+    },
 }

@@ -6,7 +6,9 @@
 //! invocations.
 
 pub mod check;
+pub mod copatterns;
 pub mod errors;
+pub mod patterns;
 pub mod symbol_table;
 
 pub use check::{Check, check_args, check_equality};
