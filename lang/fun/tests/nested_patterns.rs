@@ -465,3 +465,232 @@ fn nested_clause_heads_roundtrip_through_the_printer() {
         assert_eq!(parse_term(&printed).unwrap(), parsed, "Source: {source}");
     }
 }
+
+#[test]
+fn outer_wildcard_only_new_uses_the_expected_codata_type() {
+    let new = checked_new(
+        "def example(fallback: Fun): Fun {
+            new { _ => fallback }
+        }",
+    );
+
+    assert_eq!(new.ty, Some(decl_ty("Fun")));
+    assert_eq!(new.clauses.len(), 1);
+    assert_eq!(
+        new.clauses[0].head,
+        Copattern::Wildcard {
+            span: dummy_span(),
+            ty: Some(decl_ty("Fun")),
+        }
+    );
+    assert!(new.clauses[0].context.bindings.is_empty());
+    assert_eq!(new.clauses[0].body.get_type(), Some(decl_ty("Fun")));
+    assert!(matches!(
+        &new.clauses[0].body,
+        Term::XVar(var) if var.var == "fallback" && var.chi == Some(Prd)
+    ));
+}
+
+#[test]
+fn outer_wildcard_and_observation_path_have_distinct_body_types() {
+    let new = checked_new(
+        "def example(fallback: Fun): Fun {
+            new {
+                apply(Succ(x)).head => x,
+                _ => fallback
+            }
+        }",
+    );
+
+    assert_eq!(new.clauses.len(), 2);
+    assert!(matches!(
+        &new.clauses[0].head,
+        Copattern::ObservationPath { name, .. } if name == "apply"
+    ));
+    assert_eq!(new.clauses[0].head.get_type(), Some(decl_ty("Fun")));
+    assert_eq!(new.clauses[0].body.get_type(), Some(decl_ty("Nat")));
+    assert_eq!(
+        new.clauses[0].context.bindings,
+        vec![binding("x", Prd, decl_ty("Nat"))]
+    );
+
+    assert_eq!(
+        new.clauses[1].head,
+        Copattern::Wildcard {
+            span: dummy_span(),
+            ty: Some(decl_ty("Fun")),
+        }
+    );
+    assert!(new.clauses[1].context.bindings.is_empty());
+    assert_eq!(new.clauses[1].body.get_type(), Some(decl_ty("Fun")));
+}
+
+#[test]
+fn outer_wildcard_before_an_observation_path_is_not_reordered() {
+    let new = checked_new(
+        "def example(fallback: Fun): Fun {
+            new {
+                _ => fallback,
+                apply(Zero).head => Zero
+            }
+        }",
+    );
+
+    // Typing preserves source order; redundancy is checked separately.
+    assert_eq!(new.clauses.len(), 2);
+    assert!(matches!(&new.clauses[0].head, Copattern::Wildcard { .. }));
+    assert!(matches!(
+        &new.clauses[1].head,
+        Copattern::ObservationPath { name, .. } if name == "apply"
+    ));
+    assert_eq!(new.clauses[0].body.get_type(), Some(decl_ty("Fun")));
+    assert_eq!(new.clauses[1].body.get_type(), Some(decl_ty("Nat")));
+}
+
+#[test]
+fn outer_wildcard_body_must_return_the_whole_object_type() {
+    let result = check(
+        "def example(n: Nat): Fun {
+            new { _ => n }
+        }",
+    );
+
+    assert!(matches!(
+        result,
+        Err(Error::Mismatch { expected, got, .. })
+            if expected == "Fun" && got == "Nat"
+    ));
+}
+
+#[test]
+fn outer_wildcard_does_not_inherit_another_clauses_binders() {
+    let result = check(
+        "def example(): Fun {
+            new {
+                apply(x).head => x,
+                _ => x
+            }
+        }",
+    );
+
+    assert!(matches!(
+        result,
+        Err(Error::UnboundVariable { var, .. }) if var == "x"
+    ));
+}
+
+#[test]
+fn outer_wildcard_body_can_choose_between_nested_new_expressions() {
+    let new = checked_new(
+        "def example(flag: i64, n: Nat, s: Stream): Stream {
+            new {
+                head => n,
+                _ => if flag == 0 {
+                    new { head => Succ(n), tail => s }
+                } else {
+                    new { head => Zero, tail => s }
+                }
+            }
+        }",
+    );
+
+    assert!(matches!(&new.clauses[1].head, Copattern::Wildcard { .. }));
+    assert!(new.clauses[1].context.bindings.is_empty());
+    assert_eq!(new.clauses[1].body.get_type(), Some(decl_ty("Stream")));
+
+    let Term::IfC(ifc) = &new.clauses[1].body else {
+        panic!("Expected a conditional wildcard body")
+    };
+
+    for branch in [ifc.thenc.as_ref(), ifc.elsec.as_ref()] {
+        let Term::New(inner) = branch else {
+            panic!("Expected a nested new expression")
+        };
+        assert_eq!(inner.ty, Some(decl_ty("Stream")));
+        assert_eq!(inner.clauses.len(), 2);
+    }
+}
+
+#[test]
+fn outer_wildcard_does_not_allow_new_at_a_data_type() {
+    let result = check(
+        "def example(n: Nat): Nat {
+            new { _ => n }
+        }",
+    );
+
+    assert!(matches!(
+        result,
+        Err(Error::ExpectedDataForNew { data, .. }) if data == "Nat"
+    ));
+}
+
+#[test]
+fn outer_wildcard_is_not_allowed_inside_an_observation_path() {
+    for source in [
+        "new { apply(x)._ => fallback }",
+        "new { apply(x).tail._ => fallback }",
+        "new { _.head => fallback }",
+    ] {
+        assert!(parse_term(source).is_err(), "Unexpectedly parsed: {source}");
+    }
+}
+
+#[test]
+fn bare_outer_name_is_a_destructor_not_a_covariable_binder() {
+    let parsed = parse_term("new { alpha => fallback }")
+        .expect("A bare lowercase name parses as a nullary destructor");
+
+    let Term::New(new) = parsed else {
+        panic!("Expected a new expression")
+    };
+
+    assert!(matches!(
+        &new.clauses[0].head,
+        Copattern::Destructor { name, args, .. }
+            if name == "alpha" && args.is_empty()
+    ));
+
+    let result = check(
+        "def example(fallback: Fun, alpha: cns Fun): Fun {
+            new { alpha => fallback }
+        }",
+    );
+
+    assert!(matches!(
+        result,
+        Err(Error::Undefined { name, .. }) if name == "alpha"
+    ));
+}
+
+#[test]
+fn outer_wildcard_does_not_change_the_collected_binders() {
+    use fun::traits::UsedBinders;
+    use std::collections::HashSet;
+
+    let head = Copattern::Wildcard {
+        span: dummy_span(),
+        ty: Some(decl_ty("Fun")),
+    };
+    let mut used = HashSet::from(["existing".to_string()]);
+    let expected = used.clone();
+
+    head.used_binders(&mut used);
+
+    assert_eq!(used, expected);
+}
+
+#[test]
+fn outer_wildcard_clause_heads_roundtrip_through_the_printer() {
+    for source in [
+        "new { _ => fallback }",
+        "new { apply(Succ(x)).tail.head => x, _ => fallback }",
+        "new { _ => fallback, apply(Zero).head => Zero }",
+    ] {
+        let parsed = parse_term(source).expect("The wildcard expression must parse");
+        let printed = parsed.print_to_string(None);
+        let reparsed = parse_term(&printed).expect("The printed expression must parse");
+
+        assert_eq!(reparsed, parsed, "Source: {source}");
+    }
+}

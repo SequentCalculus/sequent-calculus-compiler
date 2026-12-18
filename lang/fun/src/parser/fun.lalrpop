@@ -334,11 +334,16 @@ Case: Case = {
         Case { span: span(l, r), scrutinee: Rc::new(e), type_args, clauses, ty: None, },
 }
 
-Copattern: Copattern = {
+CopatternPath: Copattern = {
     <l: @L> <name: DtorName> <args: OptParenthesizedList<Pattern>> <r: @R> =>
         Copattern::Destructor{ span: span(l, r), name, args, ty: None },
-    <l: @L> <name: DtorName> <args: OptParenthesizedList<Pattern>> "." <rest: Copattern> <r: @R> =>
+    <l: @L> <name: DtorName> <args: OptParenthesizedList<Pattern>> "." <rest: CopatternPath> <r: @R> =>
         Copattern::ObservationPath{ span: span(l, r), name, args, path: Box::new(rest), ty: None },
+}
+
+Copattern: Copattern = {
+    <c: CopatternPath> => c,
+    <l: @L> "_" <r: @R> => Copattern::Wildcard{ span: span(l, r), ty: None },
 }
 
 Coclause: Clause<Copattern> = {

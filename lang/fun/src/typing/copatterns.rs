@@ -11,7 +11,7 @@ use crate::typing::*;
 
 use printer::Print;
 
-/// Checks a non-empty copattern path against its expected input codata type.
+/// Checks a comatch clause head against its expected input codata type.
 ///
 /// Returns the annotated path, its introduced bindings in path order
 /// and the type expected for the clause body.
@@ -19,6 +19,7 @@ use printer::Print;
 ///
 /// A final destructor determines the body type from its return type.
 /// Further observations continue from that return type.
+/// A wildcard introduces no bindings and uses the input type as its body type.
 /// Rejects duplicate binder names across the entire path.
 pub fn check_copattern(
     copattern: Copattern,
@@ -151,6 +152,21 @@ pub fn check_copattern(
                     name,
                 }),
             }
+        }
+        // A wildcard introduces no bindings and requires a body of the input codata type.
+        Copattern::Wildcard { span, ty } => {
+            expected_ty.check(&Some(span), symbol_table)?;
+
+            if let Some(wild_ty) = &ty {
+                check_equality(&span, symbol_table, expected_ty, wild_ty)?;
+            }
+
+            let wildcard = Copattern::Wildcard {
+                span,
+                ty: Some(expected_ty.clone()),
+            };
+
+            Ok((wildcard, TypingContext::default(), expected_ty.clone()))
         }
     }
 }
