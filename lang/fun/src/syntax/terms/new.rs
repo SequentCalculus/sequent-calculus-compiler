@@ -27,7 +27,7 @@ pub struct New {
     /// The source location
     #[derivative(PartialEq = "ignore")]
     pub span: SourceSpan,
-    /// Clauses in source order, each headed by a non-empty observation path.
+    /// Clauses in source order, each headed by an observation path or wildcard.
     pub clauses: Vec<Clause<Copattern>>,
     /// The (inferred) type of the term
     pub ty: Option<Ty>,
@@ -58,7 +58,8 @@ impl From<New> for Term {
 ///
 /// Checks clause heads in source order and extends the outer context
 /// with each head's bindings when checking its body.
-/// Each body's expected type is determined by the final observation.
+/// Each body's expected type is determined by the final observation -
+/// or, in case of a wildcard, by the source codata type.
 /// Coverage must be checked separately.
 impl Check for New {
     fn check(

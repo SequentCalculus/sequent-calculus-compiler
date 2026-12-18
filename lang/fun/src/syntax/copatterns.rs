@@ -1,22 +1,23 @@
-//! Copattern paths for Fun comatch clauses.
+//! Copattern clause heads for Fun comatches.
 //!
-//! Each path contains one or more destructor observations.
+//! Heads are non-empty observation paths or standalone wildcards.
 //! Destructor arguments reuse the nested pattern syntax.
-//! Type annotations describe the input codata type of each path.
+//! Type annotations describe the input codata type.
 
 use crate::syntax::patterns::*;
 use crate::syntax::*;
 use crate::traits::*;
 use printer::tokens::DOT;
+use printer::tokens::UNDERSCORE;
 use printer::*;
 
 use derivative::Derivative;
 use miette::SourceSpan;
 
-/// A non-empty copattern path Q.
+/// A Fun comatch clause head: a non-empty observation path or a wildcard.
 ///
 /// Destructor represents D(P), while ObservationPath represents D(P).Q.
-/// The clause body supplies the result of the final observation.
+/// Wildcard supplies the whole object without consuming an observation.
 /// Source locations do not affect structural equality.
 #[derive(Derivative, Debug, Clone)]
 #[derivative(PartialEq, Eq)]
@@ -42,6 +43,13 @@ pub enum Copattern {
         /// The input codata type of this path, when known.
         ty: Option<Ty>,
     },
+    /// A clause head that consumes no observations and introduces no bindings.
+    Wildcard {
+        /// The source range of the entire pattern.
+        #[derivative(PartialEq = "ignore")]
+        span: SourceSpan,
+        ty: Option<Ty>,
+    },
 }
 
 impl OptTyped for Copattern {
@@ -49,6 +57,7 @@ impl OptTyped for Copattern {
         match self {
             Copattern::Destructor { ty, .. } => ty.clone(),
             Copattern::ObservationPath { ty, .. } => ty.clone(),
+            Copattern::Wildcard { ty, .. } => ty.clone(),
         }
     }
 }
@@ -63,6 +72,7 @@ impl UsedBinders for Copattern {
                 args.used_binders(used);
                 path.used_binders(used);
             }
+            Copattern::Wildcard { .. } => {}
         }
     }
 }
@@ -95,6 +105,7 @@ impl Print for Copattern {
                     .append(DOT)
                     .append(path)
             }
+            Copattern::Wildcard { .. } => alloc.text(UNDERSCORE),
         }
     }
 }
