@@ -34,14 +34,24 @@ pub fn compile_prog(prog: fun::syntax::program::CheckedProgram) -> core_lang::sy
     let mut defs_translated = VecDeque::new();
     for def in prog.defs {
         if def.name == "main" {
-            for def_main in compile_main(def, codata_types.as_slice(), &mut used_labels)
-                .into_iter()
-                .rev()
+            for def_main in compile_main(
+                def,
+                data_types.as_slice(),
+                codata_types.as_slice(),
+                &mut used_labels,
+            )
+            .into_iter()
+            .rev()
             {
                 defs_translated.push_front(def_main);
             }
         } else {
-            defs_translated.extend(compile_def(def, codata_types.as_slice(), &mut used_labels));
+            defs_translated.extend(compile_def(
+                def,
+                data_types.as_slice(),
+                codata_types.as_slice(),
+                &mut used_labels,
+            ));
         }
     }
 
@@ -109,7 +119,7 @@ mod compile_tests {
 
     fn example_prog2() -> CheckedProgram {
         CheckedProgram {
-            defs: vec![example_def1().into(), example_def2().into()],
+            defs: vec![example_def1(), example_def2()],
             data_types: vec![],
             codata_types: vec![],
         }
@@ -119,6 +129,7 @@ mod compile_tests {
     fn compile_def1() {
         let result = compile_main(
             example_def1(),
+            &[],
             &[],
             &mut HashSet::from(["main".to_string()]),
         );
@@ -135,7 +146,12 @@ mod compile_tests {
 
     #[test]
     fn compile_def2() {
-        let result = compile_def(example_def2(), &[], &mut HashSet::from(["id".to_string()]));
+        let result = compile_def(
+            example_def2(),
+            &[],
+            &[],
+            &mut HashSet::from(["id".to_string()]),
+        );
         let expected = def!(
             id!("id"),
             [bind!(id!("x"), prd!()), bind!(id!("a0"), cns!())],

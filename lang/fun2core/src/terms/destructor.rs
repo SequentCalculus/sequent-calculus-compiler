@@ -51,105 +51,66 @@ impl Compile for fun::syntax::terms::Destructor {
 
 #[cfg(test)]
 mod compile_tests {
-    use crate::compile::{Compile, CompileState};
-    use core_lang::syntax::terms::Prd;
-    use core_macros::{bind, clause, cns, cocase, covar, cut, dtor, id, lit, mu, ty};
-    use fun::{parse_term, test_common::symbol_table_lpair, typing::check::Check};
+    use crate::{
+        compile::{Compile, CompileState},
+        test_fixtures::{expected_lpair, lpair_i64},
+    };
+    use core_lang::syntax::{Identifier, Prd, Term, Ty};
+    use core_macros::{covar, cut, dtor, id, mu};
+    use fun::{
+        parser::parse_term, syntax::context::TypingContext, test_common::symbol_table_lpair,
+        typing::check::Check,
+    };
     use std::collections::{HashSet, VecDeque};
 
-    #[test]
-    fn compile_fst() {
-        let term = parse_term!("new { fst => 1, snd => 2}.fst[i64, i64]");
-        let term_typed = term
+    fn check_projection(name: &str) {
+        let source = format!("new {{ fst => 1, snd => 2 }}.{name}[i64, i64]");
+        let term_typed = parse_term(&source)
+            .unwrap()
             .check(
                 &mut symbol_table_lpair(),
-                &fun::syntax::context::TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
+                &TypingContext::default(),
+                &fun::syntax::Ty::mk_i64(),
             )
             .unwrap();
 
+        let declarations = [lpair_i64()];
         let mut state = CompileState {
             used_vars: HashSet::default(),
-            codata_types: &[],
+            data_types: &[],
+            codata_types: &declarations,
             used_labels: &mut HashSet::default(),
             current_label: "",
             lifted_statements: &mut VecDeque::default(),
         };
-        let result = term_typed.compile(&mut state, core_lang::syntax::types::Ty::I64);
+        let result = term_typed.compile(&mut state, Ty::I64);
+        let pair_ty = Ty::Decl(Identifier::new("LPair[i64, i64]".to_string()));
 
-        let expected = mu!(
+        // The enclosing mu binds a0; the comatch clauses bind a1 and a2.
+        let expected: Term<Prd> = mu!(
             id!("a0"),
             cut!(
-                cocase!(
-                    [
-                        clause!(
-                            Prd,
-                            id!("fst"),
-                            [bind!(id!("a1"), cns!())],
-                            cut!(lit!(1), covar!(id!("a1")))
-                        ),
-                        clause!(
-                            Prd,
-                            id!("snd"),
-                            [bind!(id!("a2"), cns!())],
-                            cut!(lit!(2), covar!(id!("a2")))
-                        )
-                    ],
-                    ty!(id!("LPair[i64, i64]"))
+                expected_lpair("a1", "a2"),
+                dtor!(
+                    Identifier::new(name.to_string()),
+                    [covar!(id!("a0"))],
+                    pair_ty.clone()
                 ),
-                dtor!(id!("fst"), [covar!(id!("a0"))], ty!(id!("LPair[i64, i64]"))),
-                ty!(id!("LPair[i64, i64]"))
+                pair_ty
             )
         )
         .into();
-        assert_eq!(result, expected)
+
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn compile_fst() {
+        check_projection("fst");
     }
 
     #[test]
     fn compile_snd() {
-        let term = parse_term!("new { fst => 1, snd => 2}.snd[i64, i64]");
-        let term_typed = term
-            .check(
-                &mut symbol_table_lpair(),
-                &fun::syntax::context::TypingContext::default(),
-                &fun::syntax::types::Ty::mk_i64(),
-            )
-            .unwrap();
-
-        let mut state = CompileState {
-            used_vars: HashSet::default(),
-            codata_types: &[],
-            used_labels: &mut HashSet::default(),
-            current_label: "",
-            lifted_statements: &mut VecDeque::default(),
-        };
-        let result = term_typed.compile(&mut state, ty!("int"));
-
-        let expected = mu!(
-            id!("a0"),
-            cut!(
-                cocase!(
-                    [
-                        clause!(
-                            Prd,
-                            id!("fst"),
-                            [bind!(id!("a1"), cns!())],
-                            cut!(lit!(1), covar!(id!("a1")))
-                        ),
-                        clause!(
-                            Prd,
-                            id!("snd"),
-                            [bind!(id!("a2"), cns!())],
-                            cut!(lit!(2), covar!(id!("a2")))
-                        )
-                    ],
-                    ty!(id!("LPair[i64, i64]"))
-                ),
-                dtor!(id!("snd"), [covar!(id!("a0"))], ty!(id!("LPair[i64, i64]"))),
-                ty!(id!("LPair[i64, i64]"))
-            )
-        )
-        .into();
-        assert_eq!(result, expected)
+        check_projection("snd");
     }
 }

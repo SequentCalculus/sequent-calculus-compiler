@@ -11,8 +11,13 @@
 pub mod arguments;
 pub mod compile;
 pub mod context;
+pub mod copatterns;
 pub mod declaration;
 pub mod def;
+pub mod patterns;
 pub mod program;
 pub mod terms;
 pub mod types;
+
+#[cfg(test)]
+mod test_fixtures;

@@ -212,7 +212,7 @@ impl<'a> PatternSignature<'a> {
     }
 
     /// Resolves an xtor's declared argument context by type, chirality and name.
-    pub(crate) fn xtor_context_by_name(
+    pub fn xtor_context_by_name(
         &self,
         ty: &Ty,
         chi: &Chirality,

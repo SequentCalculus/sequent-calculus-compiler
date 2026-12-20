@@ -75,6 +75,7 @@ mod compile_tests {
 
         let mut state = CompileState {
             used_vars: HashSet::from(["x".to_string()]),
+            data_types: &[],
             codata_types: &[],
             used_labels: &mut HashSet::from(["fac".to_string()]),
             current_label: "fac",

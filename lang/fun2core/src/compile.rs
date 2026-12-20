@@ -5,7 +5,7 @@
 //! administrative redexes.
 
 use core_lang::syntax::{
-    CodataDeclaration, Def, Statement, Ty,
+    CodataDeclaration, DataDeclaration, Def, Statement, Ty,
     arguments::Argument,
     context::Chirality,
     names::Identifier,
@@ -22,14 +22,16 @@ use std::{
 
 /// This struct defines the state of the translation from [Fun](fun) into [Core](core_lang). It
 /// consists of the variable names used in the top-level function we are currently in needed for
-/// generating fresh variable names, the codata type declarations, the labels of top-level
+/// generating fresh variable names, the data and codata type declarations, the labels of top-level
 /// functions used in the program and the label of the function we are currently in needed to
 /// generate fresh labels, and a list of top-level definitions containing statements within the
 /// current function that have been lifted to the top-level.
 pub struct CompileState<'a> {
     /// The names used in the top-level definition
     pub used_vars: HashSet<Var>,
-    /// The codata types in the program
+    /// The Core data declarations available during translation.
+    pub data_types: &'a [DataDeclaration],
+    /// The Core codata declarations available during translation.
     pub codata_types: &'a [CodataDeclaration],
     /// The labels for top-level functions used in the program
     pub used_labels: &'a mut HashSet<Name>,
