@@ -87,7 +87,7 @@ pub mod test_common {
         Data {
             span: None,
             name: "List".to_owned(),
-            type_params: TypeContext::mk(&vec!["A"]),
+            type_params: TypeContext::mk(&["A"]),
             ctors: vec![
                 CtorSig {
                     span: None,
@@ -129,7 +129,7 @@ pub mod test_common {
             "List".to_owned(),
             (
                 Polarity::Data,
-                TypeContext::mk(&vec!["A"]),
+                TypeContext::mk(&["A"]),
                 vec!["Nil".to_owned(), "Cons".to_owned()],
             ),
         );
@@ -148,7 +148,7 @@ pub mod test_common {
             "List".to_owned(),
             (
                 Polarity::Data,
-                TypeContext::mk(&vec!["A"]),
+                TypeContext::mk(&["A"]),
                 vec!["Nil".to_owned(), "Cons".to_owned()],
             ),
         );
@@ -179,7 +179,7 @@ pub mod test_common {
         Codata {
             span: None,
             name: "Stream".to_owned(),
-            type_params: TypeContext::mk(&vec!["A"]),
+            type_params: TypeContext::mk(&["A"]),
             dtors: vec![
                 DtorSig {
                     span: None,
@@ -206,7 +206,7 @@ pub mod test_common {
             "Stream".to_owned(),
             (
                 Polarity::Codata,
-                TypeContext::mk(&vec!["A"]),
+                TypeContext::mk(&["A"]),
                 vec!["head".to_owned(), "tail".to_owned()],
             ),
         );
@@ -236,7 +236,7 @@ pub mod test_common {
             "Stream".to_owned(),
             (
                 Polarity::Codata,
-                TypeContext::mk(&vec!["A"]),
+                TypeContext::mk(&["A"]),
                 vec!["head".to_owned(), "tail".to_owned()],
             ),
         );
@@ -297,7 +297,7 @@ pub mod test_common {
         Codata {
             span: None,
             name: "Fun".to_owned(),
-            type_params: TypeContext::mk(&vec!["A", "B"]),
+            type_params: TypeContext::mk(&["A", "B"]),
             dtors: vec![DtorSig {
                 span: None,
                 name: "apply".to_owned(),
@@ -313,7 +313,7 @@ pub mod test_common {
             "Fun".to_owned(),
             (
                 Polarity::Codata,
-                TypeContext::mk(&vec!["A", "B"]),
+                TypeContext::mk(&["A", "B"]),
                 vec!["apply".to_owned()],
             ),
         );
@@ -330,7 +330,7 @@ pub mod test_common {
             "Fun".to_owned(),
             (
                 Polarity::Codata,
-                TypeContext::mk(&vec!["A", "B"]),
+                TypeContext::mk(&["A", "B"]),
                 vec!["apply".to_owned()],
             ),
         );
@@ -357,7 +357,7 @@ pub mod test_common {
         Codata {
             span: None,
             name: "LPair".to_owned(),
-            type_params: TypeContext::mk(&vec!["A", "B"]),
+            type_params: TypeContext::mk(&["A", "B"]),
             dtors: vec![
                 DtorSig {
                     span: None,
@@ -381,7 +381,7 @@ pub mod test_common {
             "LPair".to_owned(),
             (
                 Polarity::Codata,
-                TypeContext::mk(&vec!["A", "B"]),
+                TypeContext::mk(&["A", "B"]),
                 vec!["fst".to_owned(), "snd".to_owned()],
             ),
         );

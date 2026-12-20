@@ -176,7 +176,7 @@ fn infer_scrutinee_type(
         },
         Term::IfC(ifc) => {
             if let Some(ty) = &ifc.ty {
-                return Ok(ty.clone());
+                Ok(ty.clone())
             } else {
                 // Use a branch's type as a candidate - full checking will validate both branches.
                 match infer_scrutinee_type(
