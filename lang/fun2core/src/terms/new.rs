@@ -5,6 +5,7 @@ use crate::{
     terms::clause::compile_coclause,
     types::compile_ty,
 };
+use core_lang::pattern_typing::PatternSignature;
 use core_lang::syntax::{
     Ty,
     terms::{Cns, Prd},
@@ -13,21 +14,36 @@ use core_lang::syntax::{
 use std::rc::Rc;
 
 impl Compile for fun::syntax::terms::New {
-    /// This implementation of [Compile::compile] proceeds as follows.
+    /// This implementation translates a checked
+    /// [Fun comatch](fun::syntax::terms::New) into a
+    /// [nested Core producer](core_lang::syntax::terms::NestedXCase).
+    ///
     /// ```text
-    /// 〚new { D_1(x_11, ...) => t_1, ...} 〛 = cocase{ D_1(x_11, ...; a_1) => 〚t_1〛_{a_1}, ... }
+    /// 〚new { q_i => p_i }〛
+    ///   = new^N { Q[q_i]_a_i => 〚p_i〛_a_i }
     /// ```
+    ///
+    /// Here q_i is a non-empty observation path or an outer wildcard.
+    /// Each a_i is fresh and has the translated clause body's type.
+    /// For a wildcard, Q[_]_a_i is the consumer binder a_i.
+    /// Clause order is preserved; flattening happens in a later Core pass.
     ///
     /// # Panics
     ///
-    /// A panic is caused if the types are not annotated in the program.
+    /// Panics if required type annotations or signatures are missing,
+    /// or checked translation invariants are violated.
     fn compile(self, state: &mut CompileState, _ty: Ty) -> core_lang::syntax::terms::Term<Prd> {
-        core_lang::syntax::terms::XCase {
+        // Resolve clause heads against the translated data and codata declarations.
+        let signature = PatternSignature {
+            data_types: state.data_types,
+            codata_types: state.codata_types,
+        };
+        core_lang::syntax::terms::NestedXCase {
             prdcns: Prd,
             clauses: self
                 .clauses
                 .into_iter()
-                .map(|clause| compile_coclause(clause, state))
+                .map(|clause| compile_coclause(clause, state, &signature))
                 .collect(),
             ty: compile_ty(
                 &self
@@ -38,15 +54,21 @@ impl Compile for fun::syntax::terms::New {
         .into()
     }
 
-    /// This implementation of [Compile::compile_with_cont] proceeds as follows.
+    /// This implementation sends the
+    /// [translated comatch](Compile::compile) to the supplied consumer
+    /// using a [Core cut](core_lang::syntax::statements::Cut).
+    ///
     /// ```text
-    /// 〚new { D_1(x_11, ...) => t_1, ...} 〛_{c} =
-    ///   ⟨cocase{ D_1(x_11, ...; a_1) => 〚t_1〛_{a_1}, ... } | c⟩
+    /// 〚new { q_i => p_i }〛_c
+    ///   = ⟨〚new { q_i => p_i }〛 | c⟩
     /// ```
+    ///
+    /// The cut uses the overall codata type of the comatch.
     ///
     /// # Panics
     ///
-    /// A panic is caused if the types are not annotated in the program.
+    /// Panics if required type annotations or signatures are missing,
+    /// or checked translation invariants are violated.
     fn compile_with_cont(
         self,
         cont: core_lang::syntax::terms::Term<Cns>,
@@ -58,6 +80,7 @@ impl Compile for fun::syntax::terms::New {
                 .clone()
                 .expect("Types should be annotated before translation"),
         );
+        // Connect the constructed object to the surrounding result consumer.
         core_lang::syntax::statements::Cut {
             producer: Rc::new(self.compile(state, ty.clone())),
             ty,
@@ -69,11 +92,15 @@ impl Compile for fun::syntax::terms::New {
 
 #[cfg(test)]
 mod compile_tests {
-    use crate::compile::{Compile, CompileState};
-    use core_lang::syntax as core_syntax;
-    use core_macros::{bind, clause, cns, cocase, codata, covar, cut, id, lit, ty};
+    use crate::{
+        compile::{Compile, CompileState},
+        test_fixtures::{expected_lpair, lpair_i64},
+    };
+    use core_lang::syntax::{Identifier, Ty};
     use fun::{
-        parse_term, syntax::context::TypingContext, test_common::symbol_table_lpair,
+        parse_term,
+        syntax::{Ty as FunTy, TypeArgs, context::TypingContext},
+        test_common::symbol_table_lpair,
         typing::check::Check,
     };
     use std::collections::{HashSet, VecDeque};
@@ -85,46 +112,26 @@ mod compile_tests {
             .check(
                 &mut symbol_table_lpair(),
                 &TypingContext::default(),
-                &fun::syntax::types::Ty::mk_decl(
+                &FunTy::mk_decl(
                     "LPair",
-                    fun::syntax::types::TypeArgs::mk(vec![
-                        fun::syntax::types::Ty::mk_i64(),
-                        fun::syntax::types::Ty::mk_i64(),
-                    ]),
+                    TypeArgs::mk(vec![FunTy::mk_i64(), FunTy::mk_i64()]),
                 ),
             )
             .unwrap();
 
-        let lpair_declaration = codata!(id!("LPair"), []);
-
+        let declarations = [lpair_i64()];
         let mut state = CompileState {
             used_vars: HashSet::default(),
-            codata_types: &[lpair_declaration],
+            data_types: &[],
+            codata_types: &declarations,
             used_labels: &mut HashSet::default(),
             current_label: "",
             lifted_statements: &mut VecDeque::default(),
         };
-        let result = term_typed.compile(&mut state, ty!(id!("LPair[i64, i64]")));
+        let pair_ty = Ty::Decl(Identifier::new("LPair[i64, i64]".to_string()));
 
-        let expected = cocase!(
-            [
-                clause!(
-                    core_syntax::Prd,
-                    id!("fst"),
-                    [bind!(id!("a0"), cns!()),],
-                    cut!(lit!(1), covar!(id!("a0")))
-                ),
-                clause!(
-                    core_syntax::Prd,
-                    id!("snd"),
-                    [bind!(id!("a1"), cns!())],
-                    cut!(lit!(2), covar!(id!("a1")))
-                )
-            ],
-            ty!(id!("LPair[i64, i64]"))
-        )
-        .into();
+        let result = term_typed.compile(&mut state, pair_ty);
 
-        assert_eq!(result, expected);
+        assert_eq!(result, expected_lpair("a0", "a1"));
     }
 }

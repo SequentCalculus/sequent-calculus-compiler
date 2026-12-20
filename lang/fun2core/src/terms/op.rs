@@ -76,6 +76,7 @@ mod compile_tests {
 
         let mut state = CompileState {
             used_vars: HashSet::default(),
+            data_types: &[],
             codata_types: &[],
             used_labels: &mut HashSet::default(),
             current_label: "",
@@ -102,6 +103,7 @@ mod compile_tests {
 
         let mut state = CompileState {
             used_vars: HashSet::from(["x".to_string()]),
+            data_types: &[],
             codata_types: &[],
             used_labels: &mut HashSet::default(),
             current_label: "",
