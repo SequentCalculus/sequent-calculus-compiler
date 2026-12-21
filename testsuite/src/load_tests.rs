@@ -1,11 +1,9 @@
 use super::{end_to_end_tests::EndToEndTest, errors::Error};
 
-use driver::paths::{BENCHMARKS_PATH, EXAMPLES_PATH};
+use driver::paths::{BENCHMARKS_PATH, EXAMPLES_PATH, GENERATED_BENCHMARKS_PATH};
 
 use std::{
-    fs,
-    fs::{read_dir, read_to_string},
-    path::PathBuf,
+    fs::{self, read_dir, read_to_string}, path::PathBuf,
 };
 
 pub struct AllTests {
@@ -17,6 +15,10 @@ pub struct AllTests {
 pub fn load_all() -> Result<AllTests, Error> {
     let mut end_to_end_tests = load_end_to_end_tests(EXAMPLES_PATH)?;
     end_to_end_tests.extend(load_end_to_end_tests(BENCHMARKS_PATH)?);
+    for_each_nested_dir(GENERATED_BENCHMARKS_PATH, |path| {
+        end_to_end_tests.extend(load_end_to_end_tests(path.to_str().unwrap())?);
+        Ok(())
+    })?;
     end_to_end_tests.extend(load_end_to_end_tests("testsuite/end_to_end")?);
     let success_tests = load_micro_tests("testsuite/success_check")?;
     let fail_tests = load_micro_tests("testsuite/fail_check")?;
@@ -27,8 +29,8 @@ pub fn load_all() -> Result<AllTests, Error> {
     })
 }
 
-pub fn load_end_to_end_tests(path: &str) -> Result<Vec<EndToEndTest>, Error> {
-    let mut tests = vec![];
+fn for_each_nested_dir<F>(path: &str, mut f: F) -> Result<(), Error>
+where F: FnMut(PathBuf) -> Result<(), Error> {
     let tests_path = PathBuf::from(path);
     let dir_entries = fs::read_dir(&tests_path).map_err(|err| Error::read_dir(&tests_path, err))?;
     for entry in dir_entries {
@@ -37,9 +39,18 @@ pub fn load_end_to_end_tests(path: &str) -> Result<Vec<EndToEndTest>, Error> {
         if !path.is_dir() {
             continue;
         }
+        f(path)?
+    }
+    Ok(())
+}
+
+pub fn load_end_to_end_tests(path: &str) -> Result<Vec<EndToEndTest>, Error> {
+    let mut tests = vec![];
+    for_each_nested_dir(path, |path| {
         let test = EndToEndTest::from_dir(path)?;
         tests.push(test);
-    }
+        Ok(())
+    })?;
     Ok(tests)
 }
 
