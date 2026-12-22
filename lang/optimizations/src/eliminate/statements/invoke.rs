@@ -1,5 +1,5 @@
 use crate::eliminate::{
-    Eliminate, EliminateState, flow::Value, statements::clause::eliminate_clause_with,
+    Eliminate, EliminateState, flow:: Value::Create, statements::clause::eliminate_clause_with,
 };
 use axcut::{
     syntax::statements::{Invoke, Statement},
@@ -10,16 +10,10 @@ use std::collections::HashSet;
 impl Eliminate for Invoke {
     type Target = Statement;
     fn eliminate(self, state: &mut EliminateState) -> Self::Target {
-        let Some(Value::Create(create_var)) = state.known_value(&self.var) else {
+        let Create(clauses) = state.value_of(&self.var) else {
             return self.into();
         };
-        let Some(matching_clause) = state
-            .flow
-            .create_clauses
-            .get(&create_var)
-            .and_then(|clauses| clauses.iter().find(|c| c.xtor == self.tag))
-            .cloned()
-        else {
+        let Some(matching_clause) = clauses.iter().find(|c| c.xtor == self.tag).cloned() else {
             return self.into();
         };
 

@@ -1,5 +1,5 @@
 use crate::eliminate::{
-    Eliminate, EliminateState, flow::Value, statements::clause::eliminate_clause_with,
+    Eliminate, EliminateState, flow::Value::Xtor, statements::clause::eliminate_clause_with,
 };
 use axcut::{
     syntax::statements::{Call, Statement},
@@ -14,13 +14,13 @@ impl Eliminate for Call {
         };
 
         let scrutinee_ident = &self.args.bindings[info.scrutinee_pos].var;
-        let Some(Value::Xtor(xtor, xtor_args)) = state.known_value(scrutinee_ident) else {
+        let Xtor(xtor, xtor_args) = state.value_of(scrutinee_ident) else {
             return self.into();
         };
         if !state.in_scope(xtor_args.iter()) {
             return self.into();
         }
-        let Some(matching_clause) = info.clauses.iter().find(|c| c.xtor == xtor) else {
+        let Some(matching_clause) = info.clauses.iter().find(|c| c.xtor == *xtor) else {
             return self.into();
         };
 
@@ -29,6 +29,6 @@ impl Eliminate for Call {
         let subst = param_ids.zip(arg_vars).collect::<Vec<_>>();
         // Doing this substitution now causes no accidental captures, as identifiers are globally unique
         let substituted = matching_clause.clone().subst_sim(&subst);
-        eliminate_clause_with(substituted, xtor_args, state)
+        eliminate_clause_with(substituted, xtor_args.clone(), state)
     }
 }

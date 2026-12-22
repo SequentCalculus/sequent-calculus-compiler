@@ -1,4 +1,4 @@
-use crate::eliminate::{Eliminate, EliminateState};
+use crate::eliminate::{Eliminate, EliminateState, flow::Value::Lit};
 use axcut::syntax::statements::{IfC, Statement, ifc::IfSort};
 use std::rc::Rc;
 
@@ -17,13 +17,13 @@ impl Eliminate for IfC {
     type Target = Statement;
     fn eliminate(mut self, state: &mut EliminateState) -> Self::Target {
         let snd = match &self.snd {
-            None => Some(0),
-            Some(snd) => state.known_lit(snd),
+            None => &Lit(0),
+            Some(snd) => state.value_of(snd),
         };
-        if let Some(fst) = state.known_lit(&self.fst)
-            && let Some(snd) = snd
+        if let Lit(fst) = state.value_of(&self.fst)
+            && let Lit(snd) = snd
         {
-            let branch = if compare(self.sort, fst, snd) {
+            let branch = if compare(self.sort, *fst, *snd) {
                 self.thenc
             } else {
                 self.elsec

@@ -4,9 +4,10 @@ pub mod program;
 mod statements;
 
 use axcut::syntax::{ID, Identifier};
-use flow::{Flow, Value};
 use lift::Lifter;
 use std::{collections::HashSet, rc::Rc};
+
+use crate::eliminate::flow::{Flow, Value};
 
 trait Eliminate {
     type Target;
@@ -28,21 +29,10 @@ struct EliminateState {
 }
 
 impl EliminateState {
-    fn known_value(&self, var: &Identifier) -> Option<Value> {
-        match self.flow.from.get(var) {
-            Some(values) if values.len() == 1 => match values.iter().next() {
-                Some(Value::Wire(_)) | None => None,
-                Some(value) => Some(value.clone()),
-            },
-            _ => None,
-        }
-    }
-
-    fn known_lit(&self, var: &Identifier) -> Option<i64> {
-        match self.known_value(var) {
-            Some(Value::Lit(lit)) => Some(lit),
-            _ => None,
-        }
+    fn value_of(&self, ident: &Identifier) -> &Value {
+        self.flow.get(ident)
+            .unwrap_or_else(|| panic!("No flow information for {:?}!!", ident))
+            .as_ref()
     }
 
     fn in_scope<'b>(&self, mut vars: impl Iterator<Item = &'b Identifier>) -> bool {

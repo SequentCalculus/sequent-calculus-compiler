@@ -158,7 +158,10 @@ impl Lifter {
 
 #[cfg(test)]
 mod tests {
-    use axcut_macros::{bind, clause, cns, def, exit, id, lit, prd, sum, switch, ty};
+
+    use axcut_macros::{bind, call, clause, def, exit, id, lit, sum, switch, ty};
+    use crate::test_utils::assert_alpha_eq;
+
     use super::*;
 
     #[test]
@@ -181,100 +184,48 @@ mod tests {
             sum!(id!("c", 10), id!("n", 3), id!("z", 11),
             exit!(id!("z", 11)))
         );
+        #[rustfmt::skip]
+        let lifted_clause_c = def!(id!("lifted_clause", 2), [bind!(id!("c", 12)), bind!(id!("n", 13))],
+            sum!(id!("c", 12), id!("n", 13), id!("z", 14),
+            exit!(id!("z", 14)))
+        );
 
         let t = || ty!(id!("T"));
-        let context = 
-        let switch = switch!(id!("x", 4), t(), [
+        let switch = switch!(id!("x", 15), t(), [
             clause_a,
             clause_b(),
             clause_c
         ]);
+        #[rustfmt::skip]
+        let lifted_switch = switch!(id!("x", 15), t(), [
+            clause!(id!("A", 1), [],
+                call!(id!("lifted_clause", 1), [bind!(id!("n", 3))])),
+            clause_b(),
+            clause!(id!("C", 9), [bind!(id!("c", 10))],
+                call!(id!("lifted_clause", 2), [bind!(id!("c", 10)), bind!(id!("n", 3))]))
+        ]);
+        let global_switch_id = || id!("global_switch", 3);
+        let x_param = || bind!(id!("x", 15));
+        let n_param = || bind!(id!("n", 3));
+        let def = def!(global_switch_id(), [x_param(), n_param()], switch);
+        let lifted_def = def!(global_switch_id(), [x_param(), n_param()], lifted_switch);
+        let mut defs = vec![def];
+        let expected = vec![lifted_def, lifted_clause_a, lifted_clause_c];
 
-        let lifter = Lifter {
+        let mut lifter = Lifter {
             global_switches: HashMap::new(),
-            max_id: 12,
+            max_id: 15,
             join_points: HashSet::new()
         };
-        //let f = def!(id!("f", 2), [bind!(id!("n", 3)), bind!(id!("x", 4), prd!(), t())],
-        
 
-        let lifted_a = id!("lifted_clause", 100);
-        let lifted_e = id!("lifted_clause", 101);
-        let lifted_e_a = id!("lifted_clause", 102);
-        let expected = [
-            def!(
-                id!("f"),
-                [
-                    bind!(id!("x", 1), prd!(), t()),
-                    bind!(id!("n", 2)),
-                    bind!(id!("k", 3), cns!(), k())
-                ],
-                switch!(
-                    id!("x", 1),
-                    t(),
-                    [
-                        clause!(id!("A"), [], call!(lifted_a.clone(), [bind!(id!("n", 2))])),
-                        clause!(id!("B"), [], exit!(id!("n", 2))),
-                        clause!(
-                            id!("C"),
-                            [],
-                            invoke!(id!("k", 3), id!("Ret"), k(), [bind!(id!("n", 2))])
-                        ),
-                        clause!(
-                            id!("D"),
-                            [],
-                            call!(
-                                id!("f"),
-                                [
-                                    bind!(id!("x", 1), prd!(), t()),
-                                    bind!(id!("n", 2)),
-                                    bind!(id!("k", 3), cns!(), k())
-                                ]
-                            )
-                        ),
-                        clause!(
-                            id!("E"),
-                            [bind!(id!("m", 6), prd!(), t())],
-                            call!(
-                                lifted_e.clone(),
-                                [bind!(id!("m", 6), prd!(), t()), bind!(id!("n", 2))]
-                            )
-                        )
-                    ]
-                )
-            ),
-            def!(
-                lifted_a,
-                [bind!(id!("n", 10))],
-                lit!(
-                    1,
-                    id!("y", 11),
-                    sum!(
-                        id!("y", 11),
-                        id!("n", 10),
-                        id!("r", 12),
-                        exit!(id!("r", 12))
-                    )
-                )
-            ),
-            def!(
-                lifted_e_a.clone(),
-                [],
-                lit!(2, id!("y", 13), exit!(id!("y", 13)))
-            ),
-            def!(
-                lifted_e,
-                [bind!(id!("m", 14), prd!(), t()), bind!(id!("n", 15))],
-                switch!(
-                    id!("m", 14),
-                    t(),
-                    [
-                        clause!(id!("A"), [], call!(lifted_e_a, [])),
-                        clause!(id!("B"), [], exit!(id!("n", 15)))
-                    ]
-                )
-            ),
-        ];
-        assert_eliminated(prog, &expected);
+        lifter.lift_global_switches(&mut defs);
+
+        assert_eq!(lifter.global_switches.len(), 1);
+        let entry = lifter.global_switches.get(&global_switch_id()).expect("Global switch not registered");
+        assert_eq!(entry.clauses.len(), 3);
+        assert_eq!(entry.param_ids, vec![x_param().var.id, n_param().var.id]);
+        assert_eq!(entry.scrutinee_pos, 0);
+        assert_eq!(lifter.join_points.len(), 2);
+        assert_alpha_eq(&defs, &expected);
     }
 }

@@ -1,4 +1,4 @@
-use crate::eliminate::{Eliminate, EliminateState};
+use crate::eliminate::{Eliminate, EliminateState, flow::Value::Lit};
 use axcut::syntax::statements::{BinOp, Literal, Op, Statement};
 
 fn eval(op: &BinOp, fst: i64, snd: i64) -> Option<i64> {
@@ -15,9 +15,9 @@ fn eval(op: &BinOp, fst: i64, snd: i64) -> Option<i64> {
 impl Eliminate for Op {
     type Target = Statement;
     fn eliminate(mut self, state: &mut EliminateState) -> Self::Target {
-        if let Some(fst) = state.known_lit(&self.fst)
-            && let Some(snd) = state.known_lit(&self.snd)
-            && let Some(lit) = eval(&self.op, fst, snd)
+        if let Lit(fst) = state.value_of(&self.fst)
+            && let Lit(snd) = state.value_of(&self.snd)
+            && let Some(lit) = eval(&self.op, *fst, *snd)
         {
             let literal = Literal {
                 lit,
