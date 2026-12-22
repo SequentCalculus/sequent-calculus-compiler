@@ -10,7 +10,7 @@ type Tag = Identifier;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConvolutedValue {
     Simply(Value),
-    Convoluted(Identifier, HashSet<Identifier>),
+    Convoluted(HashSet<Identifier>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,13 +29,12 @@ struct ConvolutedFlow {
 impl ConvolutedFlow {
     pub fn add_source(&mut self, var: &Identifier, value: ConvolutedValue) {
         if let Some(existing_value) = self.sources.remove(var) {
-            if let Convoluted(ident, idents) = value {
-                if let Convoluted(existing_ident, existing_idents) = existing_value {
-                    let mut union: HashSet<Identifier> = idents.union(&existing_idents).cloned().collect();
-                    union.insert(existing_ident);
-                    self.sources.insert(var.clone(), Convoluted(ident, union));
+            if let Convoluted(idents) = value {
+                if let Convoluted(existing_idents) = existing_value {
+                    let union: HashSet<Identifier> = idents.union(&existing_idents).cloned().collect();
+                    self.sources.insert(var.clone(), Convoluted(union));
                 } else {
-                    panic!("Trying to add unknown values {:?} {:?} to known value {:?}", ident, idents, existing_value)
+                    panic!("Trying to add (un)known values {:?} to known value {:?}", idents, existing_value)
                 }
             } else {
                 panic!("Trying to add (un)known value {:?} to parameter {:?}", value, var)
@@ -67,7 +66,7 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut ConvolutedFlow) {
         Statement::Substitute(_) => panic!("Optimizations only before linearize"),
         Statement::Call(call) => {
             for (param, arg) in params[&call.label].iter().zip(call.args.vars()) {
-                flow.add_source(param, ConvolutedValue::Convoluted(arg, HashSet::new()));
+                flow.add_source(param, ConvolutedValue::Convoluted(HashSet::from([arg])));
             }
         }
         Statement::Literal(lit) => {
@@ -110,26 +109,28 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut ConvolutedFlow) {
 }
 
 fn collapse_flow(flow: ConvolutedFlow) -> Flow {
-    let (leaves, wires): (Vec<(Identifier, ConvolutedValue)>, Vec<(Identifier, ConvolutedValue)>) = flow.sources.into_iter().partition(|(_, v)| {
+    let (simple, convoluted): (Vec<(Identifier, ConvolutedValue)>, Vec<(Identifier, ConvolutedValue)>) = flow.sources.into_iter().partition(|(_, v)| {
         match v {
             Simply(_) => true,
             Convoluted(..) => false
         }
     });
-    let mut reversed_wires: HashMap<Identifier, HashSet<Identifier>> = HashMap::new();
-    for wire in wires {
-        let (new_target, Convoluted(ident, mut idents)) = wire else { unreachable!() };
-        idents.insert(ident);
+    let simple = simple.into_iter().map(|(i, v)| {
+        let Simply(value) = v else { unreachable!() };
+        (i, Rc::new(value))
+    }).collect::<Vec<_>>();
+    let mut reversed_edges: HashMap<Identifier, HashSet<Identifier>> = HashMap::new();
+    for wire in convoluted {
+        let (new_target, Convoluted(idents)) = wire else { unreachable!() };
         for new_source in idents {
-            reversed_wires.entry(new_source)
+            reversed_edges.entry(new_source)
                 .and_modify(|set| { set.insert(new_target.clone()); })
                 .or_insert(HashSet::from([new_target.clone()]));
         }
     }
-    let mut collapsed = HashMap::new();
-    for (i, value) in leaves {
-        let Simply(value) = value else { unreachable!() }; 
-        reaches(&i, Rc::new(value), &mut reversed_wires, &mut collapsed)
+    let mut collapsed: Flow = HashMap::from_iter(simple.iter().cloned());
+    for (i, value) in simple { 
+        reaches(&i, value.clone(), &mut reversed_edges, &mut collapsed)
     }
     collapsed
 }
@@ -137,11 +138,12 @@ fn collapse_flow(flow: ConvolutedFlow) -> Flow {
 fn reaches(ident: &Identifier, value: Rc<Value>, edges: &HashMap<Identifier, HashSet<Identifier>>, collapsed: &mut HashMap<Identifier, Rc<Value>>) {
     let Some(neighbors) = edges.get(&ident) else { return; };
     for neighbor in neighbors {
-        let mut already_visited = true;
+        let mut already_visited = false;
         collapsed.entry(neighbor.clone()).and_modify(|existing_value| {
             if *value != **existing_value {
-                already_visited = false;
                 *existing_value = Rc::new(Unknown)
+            } else {
+                already_visited = true;
             }
         }).or_insert(Rc::clone(&value));
         if !already_visited {
@@ -165,8 +167,8 @@ mod tests {
     #[test]
     fn shorten_chain() {
         let sources = HashMap::from([
-            (x(), Convoluted(y(), HashSet::new())),
-            (y(), Convoluted(z(), HashSet::new())),
+            (x(), Convoluted(HashSet::from([y()]))),
+            (y(), Convoluted(HashSet::from([z()]))),
             (z(), Simply(Lit(42)))
         ]);
         let collapsed = collapse_flow(ConvolutedFlow { sources });
@@ -182,9 +184,9 @@ mod tests {
     fn cyclic_but_known() {
         let known_xtor = || Xtor(id!("xtor"), vec![id!("arg1"), id!("arg2")]);
         let sources = HashMap::from([
-            (x(), Convoluted(y(), HashSet::new())),
-            (y(), Convoluted(z(), HashSet::new())),
-            (z(), Convoluted(x(), HashSet::from([a()]))),
+            (x(), Convoluted(HashSet::from([y()]))),
+            (y(), Convoluted(HashSet::from([z()]))),
+            (z(), Convoluted(HashSet::from([x(), a()]))),
             (a(), Simply(known_xtor()))
         ]);
         let collapsed = collapse_flow(ConvolutedFlow { sources });
@@ -200,7 +202,7 @@ mod tests {
     #[test]
     fn equal_known_values_stay_known() {
         let sources = HashMap::from([
-            (x(), Convoluted(y(), HashSet::from([z()]))),
+            (x(), Convoluted(HashSet::from([y(), z()]))),
             (y(), Simply(Lit(42))),
             (z(), Simply(Lit(42))),
         ]);
@@ -211,7 +213,7 @@ mod tests {
     #[test]
     fn different_known_values_become_unknown() {
         let sources = HashMap::from([
-            (x(), Convoluted(y(), HashSet::from([z()]))),
+            (x(), Convoluted(HashSet::from([y(), z()]))),
             (y(), Simply(Lit(1))),
             (z(), Simply(Lit(2))),
         ]);
@@ -222,7 +224,8 @@ mod tests {
     #[test]
     fn unknown_and_known_become_unknown() {
         let sources = HashMap::from([
-            (x(), Convoluted(y(), HashSet::from([z()]))),
+            (x(), Convoluted(HashSet::from([y(), z()]))),
+            (y(), Simply(Unknown)),
             (z(), Simply(Lit(42))),
         ]);
         let collapsed = collapse_flow(ConvolutedFlow { sources });
@@ -232,9 +235,10 @@ mod tests {
     #[test]
     fn wires_short_circuit() {
         let sources = HashMap::from([
-            (x(), Convoluted(y(), HashSet::from([z()]))),
-            (y(), Convoluted(a(), HashSet::from([b()]))),
+            (x(), Convoluted(HashSet::from([y(), z()]))),
+            (y(), Convoluted(HashSet::from([a(), b()]))),
             (z(), Simply(Lit(42))),
+            (a(), Simply(Unknown)),
             (b(), Simply(Lit(42))),
         ]);
         let collapsed = collapse_flow(ConvolutedFlow { sources });

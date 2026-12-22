@@ -30,7 +30,7 @@ pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
     })
 }
 
-// TODO: Add flow tests
+
 #[cfg(test)]
 mod tests {
     use super::*;
