@@ -7,7 +7,6 @@ impl Eliminate for Switch {
     type Target = Statement;
     fn eliminate(mut self, state: &mut EliminateState) -> Self::Target {
         if let Xtor(xtor, args) = state.value_of(&self.var)
-            && state.in_scope(args.iter())
             && let Some(pos) = self.clauses.iter().position(|clause| clause.xtor == *xtor)
         {
             let matching_clause = self.clauses.swap_remove(pos);

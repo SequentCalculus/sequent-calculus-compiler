@@ -28,7 +28,7 @@ impl Eliminate for Op {
             return literal.eliminate(state).into();
         }
 
-        self.next = state.with_bound([self.var.id], |state| self.next.eliminate(state));
+        self.next = self.next.eliminate(state);
         self.into()
     }
 }

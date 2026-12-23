@@ -17,9 +17,7 @@ impl Eliminate for Call {
         let Xtor(xtor, xtor_args) = state.value_of(scrutinee_ident) else {
             return self.into();
         };
-        if !state.in_scope(xtor_args.iter()) {
-            return self.into();
-        }
+
         let Some(matching_clause) = info.clauses.iter().find(|c| c.xtor == *xtor) else {
             return self.into();
         };

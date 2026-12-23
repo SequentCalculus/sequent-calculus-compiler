@@ -9,7 +9,7 @@ impl Eliminate for Create {
             .into_iter()
             .map(|c| c.eliminate(state))
             .collect();
-        self.next = state.with_bound([self.var.id], |state| self.next.eliminate(state));
+        self.next = self.next.eliminate(state);
         self
     }
 }

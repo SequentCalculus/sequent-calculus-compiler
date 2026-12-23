@@ -21,7 +21,7 @@ pub fn eliminate_clause_with(
 impl Eliminate for Clause {
     type Target = Self;
     fn eliminate(mut self, state: &mut EliminateState) -> Self::Target {
-        self.body = state.with_bound(self.context.iter_ids(), |state| self.body.eliminate(state));
+        self.body = self.body.eliminate(state);
         self
     }
 }

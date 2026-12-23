@@ -3,6 +3,7 @@
 use std::{collections::HashMap, rc::Rc};
 
 use axcut::syntax::{Def, ID, Identifier, Statement, names::fresh_identifier};
+use printer::{Print, PrintCfg};
 
 use crate::inline::uniquify_bound_vars::UniquifyBoundVars;
 
@@ -10,7 +11,20 @@ use crate::inline::uniquify_bound_vars::UniquifyBoundVars;
 /// Names of variables and labels still have to coincide, only their ids may differ.
 #[track_caller]
 pub fn assert_alpha_eq(actual: &[Def], expected: &[Def]) {
-    assert_eq!(alpha_normalize(actual), alpha_normalize(expected));
+    let (actual, expected) = (alpha_normalize(actual), alpha_normalize(expected));
+    let print = |defs: &[Def]| {
+        let defs: Vec<_> = defs
+            .iter()
+            .map(|def| def.print_to_string(Some(&PrintCfg::default())))
+            .collect();
+        defs.join("\n\n")
+    };
+    assert!(
+        actual == expected,
+        "actual:\n{}\n\nexpected:\n{}",
+        print(&actual),
+        print(&expected)
+    );
 }
 
 /// Renames all variables of each definition to canonical ids (in order of binding), and all

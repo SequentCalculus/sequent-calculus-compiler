@@ -1,11 +1,12 @@
+mod expand_call_sites;
 mod flow;
 mod lift;
 pub mod program;
 mod statements;
 
-use axcut::syntax::{ID, Identifier};
+use axcut::syntax::Identifier;
 use lift::Lifter;
-use std::{collections::HashSet, rc::Rc};
+use std::rc::Rc;
 
 use crate::eliminate::flow::{Flow, Value};
 
@@ -24,32 +25,13 @@ impl<T: Eliminate + Clone> Eliminate for Rc<T> {
 struct EliminateState {
     lifter: Lifter,
     flow: Flow,
-    // The flow is global, so a known value may mention variables that are not in scope
-    scope: HashSet<ID>,
 }
 
 impl EliminateState {
     fn value_of(&self, ident: &Identifier) -> &Value {
-        self.flow.get(ident)
+        self.flow
+            .get(ident)
             .unwrap_or_else(|| panic!("No flow information for {:?}!!", ident))
             .as_ref()
-    }
-
-    fn in_scope<'b>(&self, mut vars: impl Iterator<Item = &'b Identifier>) -> bool {
-        vars.all(|var| self.scope.contains(&var.id))
-    }
-
-    fn with_bound<T>(
-        &mut self,
-        ids: impl IntoIterator<Item = ID>,
-        f: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let ids: Vec<ID> = ids.into_iter().collect();
-        self.scope.extend(ids.iter().copied());
-        let result = f(self);
-        for id in ids {
-            self.scope.remove(&id);
-        }
-        result
     }
 }

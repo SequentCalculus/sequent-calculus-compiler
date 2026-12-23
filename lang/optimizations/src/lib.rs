@@ -13,6 +13,8 @@ use crate::{
 mod dead_code;
 mod eliminate;
 mod inline;
+mod call_graph;
+
 #[cfg(test)]
 mod test_utils;
 

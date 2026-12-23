@@ -973,6 +973,7 @@ dependencies = [
  "axcut",
  "axcut_macros",
  "replace_with",
+ "scc-printer",
 ]
 
 [[package]]
