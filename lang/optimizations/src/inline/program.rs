@@ -72,7 +72,7 @@ pub fn inline_bfs(
             }
         }
 
-        (defs, max_id)
+        ((), defs, max_id)
     });
 }
 

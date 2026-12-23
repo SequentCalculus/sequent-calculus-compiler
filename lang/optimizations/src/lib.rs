@@ -13,10 +13,13 @@ use crate::{
 mod dead_code;
 mod eliminate;
 mod inline;
+mod call_graph;
+
 #[cfg(test)]
 mod test_utils;
 
 pub const DEFAULT_NUM_PASSES: u64 = 10;
+pub const DEFAULT_MAX_INLINE_BFS_SIZE: i32 = 100;
 
 pub enum OptMode {
     Normal(u64),
