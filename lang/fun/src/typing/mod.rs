@@ -7,6 +7,7 @@
 
 pub mod check;
 pub mod copatterns;
+pub mod coverage;
 pub mod errors;
 pub mod patterns;
 pub mod symbol_table;
