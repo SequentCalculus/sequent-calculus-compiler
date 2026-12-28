@@ -222,10 +222,7 @@ mod program_tests {
     #[test]
     fn parse_simple() {
         let parser = fun::ProgParser::new();
-        assert_eq!(
-            parser.parse("def x: i64 { 4 }"),
-            Ok(example_simple().into())
-        );
+        assert_eq!(parser.parse("def x: i64 { 4 }"), Ok(example_simple()));
     }
 
     #[test]
@@ -277,7 +274,7 @@ mod program_tests {
         let parser = fun::ProgParser::new();
         assert_eq!(
             parser.parse("def f(x: i64, a:cns i64): i64 {\n    4\n}"),
-            Ok(example_args().into())
+            Ok(example_args())
         )
     }
 
@@ -319,7 +316,7 @@ mod program_tests {
         let parser = fun::ProgParser::new();
         assert_eq!(
             parser.parse("def f(): i64 { 2 }\n def g(): i64 { 4 }"),
-            Ok(example_two().into())
+            Ok(example_two())
         )
     }
 }
