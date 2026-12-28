@@ -26,10 +26,12 @@ pub fn remove_dead_functions(prog: &mut Prog, usages: &HashMap<Identifier, Usage
     });
 }
 
+// TODO: Remove dead parameters (also at call-sites!)
 pub fn remove_dead_bindings(prog: &mut Prog) {
     for def in prog.defs.iter_mut() {
+        let mut free = HashSet::new();
         replace_with_or_abort(&mut def.body, |body| {
-            body.remove_dead_bindings(&mut HashSet::new())
+            body.remove_dead_bindings(&mut free)
         });
     }
 }

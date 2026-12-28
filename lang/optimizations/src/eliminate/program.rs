@@ -1,11 +1,17 @@
-use crate::eliminate::{
+use crate::{dead_code::program::{function_usages, remove_dead_functions}, eliminate::{
     Eliminate, EliminateState, expand_call_sites::expand_definitions, flow::flow, lift::Lifter,
+}};
+use axcut::{
+    syntax::{Identifier, Prog},
+    traits::substitution::Subst,
 };
-use axcut::syntax::{Identifier, Prog};
 use replace_with::replace_with_or_abort;
 use std::collections::{HashMap, HashSet};
 
 pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
+    // makes the flow accurate and complete
+    let usages = function_usages(prog);
+    remove_dead_functions(prog, &usages);
     prog.use_defs_and_max_id(|mut defs, max_id| {
         let mut lifter = Lifter {
             global_switches: HashMap::new(),
@@ -17,10 +23,19 @@ pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
 
         let flow = flow(&defs);
 
-        let mut state = EliminateState { lifter, flow };
+        let mut state = EliminateState {
+            lifter,
+            flow,
+            renamed_binders: HashMap::new(),
+        };
 
         for def in defs.iter_mut() {
             replace_with_or_abort(&mut def.body, |body| body.eliminate(&mut state));
+        }
+
+        let renaming = state.renaming();
+        for def in defs.iter_mut() {
+            replace_with_or_abort(&mut def.body, |body| body.subst_sim(&renaming));
         }
 
         expand_definitions(&mut defs, &mut state.lifter.max_id);
@@ -42,7 +57,7 @@ mod tests {
     }
 
     #[test]
-    fn eliminates_switch_on_known_constructor() {
+    fn known_constructor() {
         let t = || ty!(id!("T"));
         let n = || bind!(id!("n", 1));
 
@@ -64,7 +79,7 @@ mod tests {
     }
 
     #[test]
-    fn eliminates_known_switch_out_of_scope() {
+    fn known_switch_out_of_scope() {
         let n = || id!("n", 1);
         let x = || id!("x", 2);
         let t = || ty!(id!("T"));
@@ -108,5 +123,63 @@ mod tests {
             exit!(id!("n", 6)))
         );
         assert_eliminated(prog, &[expected_main, expected_f, expected_g]);
+    }
+
+    #[test]
+    fn dead_code_cycle() {
+        let x = || id!("x", 2);
+        let main = def!(id!("main"), [], lit!(0, id!("n", 1), exit!(id!("n", 1))));
+        #[rustfmt::skip]
+        let dead = def!(id!("dead"), [bind!(x())],
+            call!(id!("dead"), [bind!(x())])
+        );
+
+        assert_eliminated(prog!([main.clone(), dead], [], 2), &[main]);
+    }
+
+    #[test]
+    fn tolerate_stale_flow() {
+        let t = || ty!(id!("T"));
+        let bind_t = |ident: Identifier| bind!(ident, prd!(), t());
+        let n = || id!("n", 1);
+        let w = || id!("w", 2);
+        let m = || id!("m", 3);
+        let v = || id!("v", 4);
+        let o = || id!("o", 5);
+        let p = || id!("p", 6);
+        let z = || id!("z", 7);
+        #[rustfmt::skip]
+        let main = def!(id!("main"), [],
+            lit!(1, n(),
+            letin!(w(), t(), id!("Box"), [bind!(n())],
+            switch!(w(), t(), [
+                // eliminating this switch replaces m with n
+                clause!(id!("Box"), [bind!(m())],
+                    // the flow recorded v -> Box(m), which is now stale
+                    letin!(v(), t(), id!("Box"), [bind!(m())],
+                    call!(id!("g"), [bind_t(v())])))
+            ])))
+        );
+        #[rustfmt::skip]
+        let g = def!(id!("g"), [bind_t(p())],
+            lit!(0, z(), // not a global switch
+            switch!(p(), t(), [
+                clause!(id!("Box"), [bind!(o())], exit!(o()))
+            ]))
+        );
+
+        #[rustfmt::skip]
+        let expected_main = def!(id!("main"), [],
+            lit!(1, n(),
+            letin!(w(), t(), id!("Box"), [bind!(n())],
+            letin!(v(), t(), id!("Box"), [bind!(n())],
+            call!(id!("g"), [bind_t(v()), bind!(n())]))))
+        );
+        #[rustfmt::skip]
+        let expected_g = def!(id!("g"), [bind_t(p()), bind!(id!("n", 8))],
+            lit!(0, z(),
+            exit!(id!("n", 8)))
+        );
+        assert_eliminated(prog!([main, g], [], 7), &[expected_main, expected_g]);
     }
 }

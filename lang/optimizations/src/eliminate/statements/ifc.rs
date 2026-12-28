@@ -20,7 +20,7 @@ impl Eliminate for IfC {
             None => &Lit(0),
             Some(snd) => state.value_of(snd),
         };
-        if let Lit(fst) = state.value_of(&self.fst)
+        if let Lit(fst) = &**state.value_of(&self.fst)
             && let Lit(snd) = snd
         {
             let branch = if compare(self.sort, *fst, *snd) {

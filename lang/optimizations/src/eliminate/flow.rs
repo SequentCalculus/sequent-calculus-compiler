@@ -30,18 +30,12 @@ pub fn flow(defs: &[Def]) -> Flow {
         .map(|def| (def.name.clone(), def.context.vars()))
         .collect();
     let mut convoluted_flow = ConvolutedFlow::default();
-    for def in defs {
-        collect_flow(&def.body, &params, &mut convoluted_flow);
+    for param in defs[0].context.iter_vars_cloned() {
+        convoluted_flow.direct.insert(param, Rc::new(Unknown));
     }
 
-    // make sure that functions that have no call-sites (e.g. main)
-    // still have flow-entries for their parameters
     for def in defs {
-        for param in def.context.iter_vars() {
-            if !convoluted_flow.convoluted.contains_key(param) {
-                convoluted_flow.direct.insert(param.clone(), Rc::new(Unknown));
-            }
-        }
+        collect_flow(&def.body, &params, &mut convoluted_flow);
     }
 
     collapse_flow(convoluted_flow)
