@@ -1,9 +1,6 @@
-use crate::eliminate::{
-    Eliminate, EliminateState, flow::Value::Xtor, statements::clause::eliminate_clause_with,
-};
+use crate::eliminate::{Eliminate, EliminateState, flow::Value::Xtor, statements::clause::eliminate_clause_with};
 use axcut::{
-    syntax::statements::{Call, Statement},
-    traits::substitution::Subst,
+    syntax::{statements::{Call, Statement}}, traits::substitution::Subst,
 };
 
 impl Eliminate for Call {
@@ -25,7 +22,7 @@ impl Eliminate for Call {
         let param_ids = info.param_ids.clone().into_iter();
         let arg_vars = self.args.iter_vars_cloned();
         let subst = param_ids.zip(arg_vars).collect::<Vec<_>>();
-        // Doing this substitution now causes no accidental captures, as identifiers are globally unique
+        // As the clause is a leaf statement, we do not need to uniquify
         let substituted = matching_clause.clone().subst_sim(&subst);
         eliminate_clause_with(substituted, xtor_args.clone(), state)
     }

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::eliminate::{Eliminate, EliminateState, flow::Value::Lit};
 use axcut::syntax::statements::{BinOp, Literal, Op, Statement};
 
@@ -21,10 +23,11 @@ impl Eliminate for Op {
         {
             let literal = Literal {
                 lit,
-                var: self.var,
+                var: self.var.clone(),
                 next: self.next,
                 free_vars_next: None,
             };
+            state.flow.insert(self.var, Rc::new(Lit(lit)));
             return literal.eliminate(state).into();
         }
 

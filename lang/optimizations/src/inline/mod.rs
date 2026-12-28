@@ -4,7 +4,6 @@ mod def;
 mod length;
 pub mod program;
 mod statements;
-pub(crate) mod uniquify_bound_vars;
 
 #[derive(Clone)]
 struct AllowedGrowth {

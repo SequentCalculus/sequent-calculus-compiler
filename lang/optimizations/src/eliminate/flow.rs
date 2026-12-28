@@ -4,15 +4,9 @@ use std::{
     rc::Rc,
 };
 
-use crate::eliminate::flow::{ConvolutedValue::*, Value::*};
+use crate::eliminate::flow::Value::*;
 
 type Tag = Identifier;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ConvolutedValue {
-    Simply(Value),
-    Convoluted(HashSet<Identifier>),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
@@ -22,49 +16,35 @@ pub enum Value {
     Lit(i64),
 }
 
+pub type Flow = HashMap<Identifier, Rc<Value>>;
+
 #[derive(Default)]
 struct ConvolutedFlow {
-    pub sources: HashMap<Identifier, ConvolutedValue>,
+    direct: Flow,
+    convoluted: HashMap<Identifier, HashSet<Identifier>>,
 }
-
-impl ConvolutedFlow {
-    pub fn add_source(&mut self, var: &Identifier, value: ConvolutedValue) {
-        if let Some(existing_value) = self.sources.remove(var) {
-            if let Convoluted(idents) = value {
-                if let Convoluted(existing_idents) = existing_value {
-                    let union: HashSet<Identifier> =
-                        idents.union(&existing_idents).cloned().collect();
-                    self.sources.insert(var.clone(), Convoluted(union));
-                } else {
-                    panic!(
-                        "Trying to add (un)known values {:?} to known value {:?}",
-                        idents, existing_value
-                    )
-                }
-            } else {
-                panic!(
-                    "Trying to add (un)known value {:?} to parameter {:?}",
-                    value, var
-                )
-            }
-        } else {
-            self.sources.insert(var.clone(), value);
-        }
-    }
-}
-
-pub type Flow = HashMap<Identifier, Rc<Value>>;
 
 pub fn flow(defs: &[Def]) -> Flow {
     let params = defs
         .iter()
         .map(|def| (def.name.clone(), def.context.vars()))
         .collect();
-    let mut flow = ConvolutedFlow::default();
+    let mut convoluted_flow = ConvolutedFlow::default();
     for def in defs {
-        collect_flow(&def.body, &params, &mut flow);
+        collect_flow(&def.body, &params, &mut convoluted_flow);
     }
-    collapse_flow(flow)
+
+    // make sure that functions that have no call-sites (e.g. main)
+    // still have flow-entries for their parameters
+    for def in defs {
+        for param in def.context.iter_vars() {
+            if !convoluted_flow.convoluted.contains_key(param) {
+                convoluted_flow.direct.insert(param.clone(), Rc::new(Unknown));
+            }
+        }
+    }
+
+    collapse_flow(convoluted_flow)
 }
 
 type Params = HashMap<Identifier, Vec<Identifier>>;
@@ -74,32 +54,27 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut ConvolutedFlow) {
         Statement::Substitute(_) => panic!("Optimizations only before linearize"),
         Statement::Call(call) => {
             for (param, arg) in params[&call.label].iter().zip(call.args.vars()) {
-                flow.add_source(param, ConvolutedValue::Convoluted(HashSet::from([arg])));
+                flow.convoluted.entry(param.clone()).or_default().insert(arg);
             }
         }
         Statement::Literal(lit) => {
-            flow.add_source(&lit.var, Simply(Lit(lit.lit)));
+            flow.direct.insert(lit.var.clone(), Rc::new(Lit(lit.lit)));
             collect_flow(&lit.next, params, flow)
         }
         Statement::Let(l) => {
-            flow.add_source(&l.var, Simply(Xtor(l.tag.clone(), l.args.vars())));
+            flow.direct.insert(l.var.clone(), Rc::new(Xtor(l.tag.clone(), l.args.vars())));
             collect_flow(&l.next, params, flow)
         }
         Statement::Switch(switch) => {
             for clause in &switch.clauses {
-                for param in clause.context.iter_vars() {
-                    flow.add_source(param, Simply(Unknown));
-                }
-                collect_flow(&clause.body, params, flow);
+                collect_clause_flow(clause, params, flow)
             }
         }
         Statement::Create(create) => {
-            flow.add_source(&create.var, Simply(Create(create.clauses.clone())));
+            // cheap, only leaf statements after lifting
+            flow.direct.insert(create.var.clone(), Rc::new(Create(create.clauses.clone())));
             for clause in &create.clauses {
-                for param in clause.context.iter_vars() {
-                    flow.add_source(param, Simply(Unknown));
-                }
-                collect_flow(&clause.body, params, flow);
+                collect_clause_flow(clause, params, flow)
             }
             collect_flow(&create.next, params, flow)
         }
@@ -108,7 +83,7 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut ConvolutedFlow) {
             collect_flow(&ifc.elsec, params, flow)
         }
         Statement::Op(op) => {
-            flow.add_source(&op.var, Simply(Unknown));
+            flow.direct.insert(op.var.clone(), Rc::new(Unknown));
             collect_flow(&op.next, params, flow)
         }
         Statement::PrintI64(print) => collect_flow(&print.next, params, flow),
@@ -116,35 +91,25 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut ConvolutedFlow) {
     }
 }
 
+fn collect_clause_flow(clause: &Clause, params: &Params, flow: &mut ConvolutedFlow) {
+    for param in clause.context.iter_vars() {
+        flow.direct.insert(param.clone(), Rc::new(Unknown));
+    }
+    collect_flow(&clause.body, params, flow);
+}
+
 fn collapse_flow(flow: ConvolutedFlow) -> Flow {
-    let (simple, convoluted): (
-        Vec<(Identifier, ConvolutedValue)>,
-        Vec<(Identifier, ConvolutedValue)>,
-    ) = flow.sources.into_iter().partition(|(_, v)| match v {
-        Simply(_) => true,
-        Convoluted(..) => false,
-    });
-    let simple = simple
-        .into_iter()
-        .map(|(i, v)| {
-            let Simply(value) = v else { unreachable!() };
-            (i, Rc::new(value))
-        })
-        .collect::<Vec<_>>();
     let mut reversed_edges: HashMap<Identifier, HashSet<Identifier>> = HashMap::new();
-    for wire in convoluted {
-        let (new_target, Convoluted(idents)) = wire else {
-            unreachable!()
-        };
-        for new_source in idents {
+    for (flows_into, from) in flow.convoluted {
+        for new_source in from {
             reversed_edges
                 .entry(new_source)
-                .or_insert(HashSet::new())
-                .insert(new_target.clone());
+                .or_default()
+                .insert(flows_into.clone());
         }
     }
-    let mut collapsed: Flow = HashMap::from_iter(simple.iter().cloned());
-    for (i, value) in simple {
+    let mut collapsed: Flow = flow.direct.iter().map(|(i, v)| (i.clone(), Rc::clone(v))).collect();
+    for (i, value) in flow.direct {
         reaches(&i, value.clone(), &mut reversed_edges, &mut collapsed)
     }
     collapsed
@@ -164,10 +129,11 @@ fn reaches(
         collapsed
             .entry(neighbor.clone())
             .and_modify(|existing_value| {
-                if *value != **existing_value {
-                    *existing_value = Rc::new(Unknown)
-                } else {
+                if **existing_value == Unknown || *value == **existing_value {
                     already_visited = true;
+                } else {
+                    // value != existing_value
+                    *existing_value = Rc::new(Unknown)
                 }
             })
             .or_insert(Rc::clone(&value));
@@ -201,12 +167,9 @@ mod tests {
 
     #[test]
     fn shorten_chain() {
-        let sources = HashMap::from([
-            (x(), Convoluted(HashSet::from([y()]))),
-            (y(), Convoluted(HashSet::from([z()]))),
-            (z(), Simply(Lit(42))),
-        ]);
-        let collapsed = collapse_flow(ConvolutedFlow { sources });
+        let direct = HashMap::from([(z(), Rc::new(Lit(42)))]);
+        let convoluted = HashMap::from([(x(), HashSet::from([y()])), (y(), HashSet::from([z()]))]);
+        let collapsed = collapse_flow(ConvolutedFlow { direct, convoluted });
         let expected_flow = HashMap::from([
             (x(), Rc::new(Lit(42))),
             (y(), Rc::new(Lit(42))),
@@ -218,13 +181,13 @@ mod tests {
     #[test]
     fn cyclic_but_known() {
         let known_xtor = || Xtor(id!("xtor"), vec![id!("arg1"), id!("arg2")]);
-        let sources = HashMap::from([
-            (x(), Convoluted(HashSet::from([y()]))),
-            (y(), Convoluted(HashSet::from([z()]))),
-            (z(), Convoluted(HashSet::from([x(), a()]))),
-            (a(), Simply(known_xtor())),
+        let direct = HashMap::from([(a(), Rc::new(known_xtor()))]);
+        let convoluted = HashMap::from([
+            (x(), HashSet::from([y()])),
+            (y(), HashSet::from([z()])),
+            (z(), HashSet::from([x(), a()])),
         ]);
-        let collapsed = collapse_flow(ConvolutedFlow { sources });
+        let collapsed = collapse_flow(ConvolutedFlow { direct, convoluted });
         let expected_flow = HashMap::from([
             (x(), Rc::new(known_xtor())),
             (y(), Rc::new(known_xtor())),
@@ -236,47 +199,40 @@ mod tests {
 
     #[test]
     fn equal_known_values_stay_known() {
-        let sources = HashMap::from([
-            (x(), Convoluted(HashSet::from([y(), z()]))),
-            (y(), Simply(Lit(42))),
-            (z(), Simply(Lit(42))),
-        ]);
-        let collapsed = collapse_flow(ConvolutedFlow { sources });
+        let direct = HashMap::from([(y(), Rc::new(Lit(42))), (z(), Rc::new(Lit(42)))]);
+        let convoluted = HashMap::from([(x(), HashSet::from([y(), z()]))]);
+        let collapsed = collapse_flow(ConvolutedFlow { direct, convoluted });
         assert_eq!(*collapsed[&x()], Lit(42));
     }
 
     #[test]
     fn different_known_values_become_unknown() {
-        let sources = HashMap::from([
-            (x(), Convoluted(HashSet::from([y(), z()]))),
-            (y(), Simply(Lit(1))),
-            (z(), Simply(Lit(2))),
-        ]);
-        let collapsed = collapse_flow(ConvolutedFlow { sources });
+        let direct = HashMap::from([(y(), Rc::new(Lit(1))), (z(), Rc::new(Lit(2)))]);
+        let convoluted = HashMap::from([(x(), HashSet::from([y(), z()]))]);
+        let collapsed = collapse_flow(ConvolutedFlow { direct, convoluted });
         assert_eq!(*collapsed[&x()], Unknown);
     }
 
     #[test]
     fn unknown_and_known_become_unknown() {
-        let sources = HashMap::from([
-            (x(), Convoluted(HashSet::from([y(), z()]))),
-            (y(), Simply(Unknown)),
-            (z(), Simply(Lit(42))),
-        ]);
-        let collapsed = collapse_flow(ConvolutedFlow { sources });
+        let direct = HashMap::from([(y(), Rc::new(Unknown)), (z(), Rc::new(Lit(42)))]);
+        let convoluted = HashMap::from([(x(), HashSet::from([y(), z()]))]);
+        let collapsed = collapse_flow(ConvolutedFlow { direct, convoluted });
         assert_eq!(*collapsed[&x()], Unknown);
     }
 
     #[test]
     fn wires_short_circuit() {
-        let sources = HashMap::from([
-            (x(), Convoluted(HashSet::from([y(), z()]))),
-            (y(), Convoluted(HashSet::from([a(), b()]))),
-            (z(), Simply(Lit(42))),
-            (a(), Simply(Unknown)),
-            (b(), Simply(Lit(42))),
+        let direct = HashMap::from([
+            (z(), Rc::new(Lit(42))),
+            (a(), Rc::new(Unknown)),
+            (b(), Rc::new(Lit(42))),
         ]);
-        let collapsed = collapse_flow(ConvolutedFlow { sources });
+        let convoluted = HashMap::from([
+            (x(), HashSet::from([y(), z()])),
+            (y(), HashSet::from([a(), b()])),
+        ]);
+        let collapsed = collapse_flow(ConvolutedFlow { direct, convoluted });
         assert_eq!(*collapsed[&x()], Unknown);
     }
 }

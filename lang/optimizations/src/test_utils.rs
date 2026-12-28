@@ -5,7 +5,7 @@ use std::{collections::HashMap, rc::Rc};
 use axcut::syntax::{Def, ID, Identifier, Statement, names::fresh_identifier};
 use printer::{Print, PrintCfg};
 
-use crate::inline::uniquify_bound_vars::UniquifyBoundVars;
+use crate::uniquify_bound_vars::UniquifyBoundVars;
 
 /// Asserts that two lists of definitions are equal up to renaming of variable ids and label ids.
 /// Names of variables and labels still have to coincide, only their ids may differ.
@@ -46,7 +46,7 @@ pub fn alpha_normalize(defs: &[Def]) -> Vec<Def> {
                 renaming.insert(var.id, fresh.clone());
                 *var = fresh;
             }
-            def.body = def.body.uniquify_bound_vars(&mut renaming, &mut max_id);
+            def.body = def.body.uniquify_bound_vars_and(&mut renaming, &mut max_id);
 
             normalize_label(&mut def.name);
             normalize_label_calls(&mut def.body, &mut normalize_label);

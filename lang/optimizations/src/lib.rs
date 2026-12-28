@@ -14,6 +14,7 @@ mod dead_code;
 mod eliminate;
 mod inline;
 mod call_graph;
+mod uniquify_bound_vars;
 
 #[cfg(test)]
 mod test_utils;

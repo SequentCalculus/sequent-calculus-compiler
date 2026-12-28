@@ -8,7 +8,7 @@ use axcut::{
     traits::substitution::Subst,
 };
 
-use crate::inline::{AllowedGrowth, length::DefWithLen, uniquify_bound_vars::UniquifyBoundVars};
+use crate::{inline::{AllowedGrowth, length::DefWithLen}, uniquify_bound_vars::UniquifyBoundVars};
 
 /// Inlines into definitions up to a certain size limit using BFS
 pub fn inline_bfs(
@@ -55,7 +55,7 @@ pub fn inline_bfs(
                     let param_id_iter = callee.context.bindings.iter().map(|p| p.var.id);
                     let subst: Vec<(ID, Identifier)> = param_id_iter.zip(arg_iter).collect();
                     let mut renaming = HashMap::from_iter(subst);
-                    let unique_body = callee.body.uniquify_bound_vars(&mut renaming, max_id);
+                    let unique_body = callee.body.uniquify_bound_vars_and(&mut renaming, max_id);
                     *stmt = unique_body;
                     if !cycle {
                         queue.push_back((stmt, allowed_growth));
