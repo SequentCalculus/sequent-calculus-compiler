@@ -147,7 +147,7 @@ mod codata_tests {
     fn codata_check() {
         let mut symbol_table = SymbolTable::default();
         codata_stream().build(&mut symbol_table).unwrap();
-        let result = codata_stream().check(&mut symbol_table);
+        let result = codata_stream().check(&symbol_table);
         assert!(result.is_ok())
     }
 }

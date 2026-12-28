@@ -232,7 +232,7 @@ mod test {
         Constructor {
             span: dummy_span(),
             id: "Tup".to_owned(),
-            args: vec![Term::Lit(Lit::mk(2)).into(), Term::Lit(Lit::mk(4)).into()].into(),
+            args: vec![Term::Lit(Lit::mk(2)), Term::Lit(Lit::mk(4))].into(),
             ty: None,
         }
     }

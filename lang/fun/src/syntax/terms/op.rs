@@ -129,8 +129,7 @@ mod test {
             fst: Rc::new(Lit::mk(1).into()),
             op: BinOp::Sum,
             snd: Rc::new(Lit::mk(2).into()),
-        }
-        .into();
+        };
         assert_eq!(result, expected)
     }
     #[test]

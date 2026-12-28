@@ -139,7 +139,7 @@ mod data_tests {
     fn data_check() {
         let mut symbol_table = SymbolTable::default();
         data_list().build(&mut symbol_table).unwrap();
-        let result = data_list().check(&mut symbol_table);
+        let result = data_list().check(&symbol_table);
         assert!(result.is_ok())
     }
 }

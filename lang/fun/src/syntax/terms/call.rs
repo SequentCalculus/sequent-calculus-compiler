@@ -152,7 +152,7 @@ mod test {
         Call {
             span: dummy_span(),
             name: "foo".to_string(),
-            args: vec![Term::Lit(Lit::mk(2)).into(), XVar::mk("a").into()].into(),
+            args: vec![Term::Lit(Lit::mk(2)), XVar::mk("a").into()].into(),
             ret_ty: None,
         }
     }
