@@ -159,8 +159,8 @@ impl Lifter {
 #[cfg(test)]
 mod tests {
 
-    use axcut_macros::{bind, call, clause, def, exit, id, lit, sum, switch, ty};
     use crate::test_utils::assert_alpha_eq;
+    use axcut_macros::{bind, call, clause, def, exit, id, lit, sum, switch, ty};
 
     use super::*;
 
@@ -191,11 +191,7 @@ mod tests {
         );
 
         let t = || ty!(id!("T"));
-        let switch = switch!(id!("x", 15), t(), [
-            clause_a,
-            clause_b(),
-            clause_c
-        ]);
+        let switch = switch!(id!("x", 15), t(), [clause_a, clause_b(), clause_c]);
         #[rustfmt::skip]
         let lifted_switch = switch!(id!("x", 15), t(), [
             clause!(id!("A", 1), [],
@@ -215,13 +211,16 @@ mod tests {
         let mut lifter = Lifter {
             global_switches: HashMap::new(),
             max_id: 15,
-            join_points: HashSet::new()
+            join_points: HashSet::new(),
         };
 
         lifter.lift_global_switches(&mut defs);
 
         assert_eq!(lifter.global_switches.len(), 1);
-        let entry = lifter.global_switches.get(&global_switch_id()).expect("Global switch not registered");
+        let entry = lifter
+            .global_switches
+            .get(&global_switch_id())
+            .expect("Global switch not registered");
         assert_eq!(entry.clauses.len(), 3);
         assert_eq!(entry.param_ids, vec![x_param().var.id, n_param().var.id]);
         assert_eq!(entry.scrutinee_pos, 0);

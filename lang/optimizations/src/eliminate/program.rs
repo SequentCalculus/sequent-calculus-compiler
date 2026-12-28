@@ -1,6 +1,9 @@
-use crate::{dead_code::program::{function_usages, remove_dead_functions}, eliminate::{
-    Eliminate, EliminateState, expand_call_sites::expand_definitions, flow::flow, lift::Lifter,
-}};
+use crate::{
+    dead_code::program::{function_usages, remove_dead_functions},
+    eliminate::{
+        Eliminate, EliminateState, expand_call_sites::expand_definitions, flow::flow, lift::Lifter,
+    },
+};
 use axcut::{
     syntax::{Identifier, Prog},
     traits::substitution::Subst,

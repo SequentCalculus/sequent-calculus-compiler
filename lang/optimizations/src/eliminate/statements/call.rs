@@ -1,6 +1,9 @@
-use crate::eliminate::{Eliminate, EliminateState, flow::Value::Xtor, statements::clause::eliminate_clause_with};
+use crate::eliminate::{
+    Eliminate, EliminateState, flow::Value::Xtor, statements::clause::eliminate_clause_with,
+};
 use axcut::{
-    syntax::{statements::{Call, Statement}}, traits::substitution::Subst,
+    syntax::statements::{Call, Statement},
+    traits::substitution::Subst,
 };
 
 impl Eliminate for Call {

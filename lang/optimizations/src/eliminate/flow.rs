@@ -48,7 +48,10 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut ConvolutedFlow) {
         Statement::Substitute(_) => panic!("Optimizations only before linearize"),
         Statement::Call(call) => {
             for (param, arg) in params[&call.label].iter().zip(call.args.vars()) {
-                flow.convoluted.entry(param.clone()).or_default().insert(arg);
+                flow.convoluted
+                    .entry(param.clone())
+                    .or_default()
+                    .insert(arg);
             }
         }
         Statement::Literal(lit) => {
@@ -56,7 +59,8 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut ConvolutedFlow) {
             collect_flow(&lit.next, params, flow)
         }
         Statement::Let(l) => {
-            flow.direct.insert(l.var.clone(), Rc::new(Xtor(l.tag.clone(), l.args.vars())));
+            flow.direct
+                .insert(l.var.clone(), Rc::new(Xtor(l.tag.clone(), l.args.vars())));
             collect_flow(&l.next, params, flow)
         }
         Statement::Switch(switch) => {
@@ -66,7 +70,8 @@ fn collect_flow(stmt: &Statement, params: &Params, flow: &mut ConvolutedFlow) {
         }
         Statement::Create(create) => {
             // cheap, only leaf statements after lifting
-            flow.direct.insert(create.var.clone(), Rc::new(Create(create.clauses.clone())));
+            flow.direct
+                .insert(create.var.clone(), Rc::new(Create(create.clauses.clone())));
             for clause in &create.clauses {
                 collect_clause_flow(clause, params, flow)
             }
@@ -102,7 +107,11 @@ fn collapse_flow(flow: ConvolutedFlow) -> Flow {
                 .insert(flows_into.clone());
         }
     }
-    let mut collapsed: Flow = flow.direct.iter().map(|(i, v)| (i.clone(), Rc::clone(v))).collect();
+    let mut collapsed: Flow = flow
+        .direct
+        .iter()
+        .map(|(i, v)| (i.clone(), Rc::clone(v)))
+        .collect();
     for (i, value) in flow.direct {
         reaches(&i, value.clone(), &mut reversed_edges, &mut collapsed)
     }

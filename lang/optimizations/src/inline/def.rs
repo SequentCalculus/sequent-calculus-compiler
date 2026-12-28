@@ -8,7 +8,10 @@ use axcut::{
     traits::substitution::Subst,
 };
 
-use crate::{inline::{AllowedGrowth, length::DefWithLen}, uniquify_bound_vars::UniquifyBoundVars};
+use crate::{
+    inline::{AllowedGrowth, length::DefWithLen},
+    uniquify_bound_vars::UniquifyBoundVars,
+};
 
 /// Inlines into definitions up to a certain size limit using BFS
 pub fn inline_bfs(
