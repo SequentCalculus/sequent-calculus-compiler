@@ -18,7 +18,7 @@ pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
     prog.use_defs_and_max_id(|mut defs, max_id| {
         let mut lifter = Lifter {
             global_switches: HashMap::new(),
-            max_id: max_id,
+            max_id,
             join_points: HashSet::new(),
         };
         lifter.lift_global_switches(&mut defs);

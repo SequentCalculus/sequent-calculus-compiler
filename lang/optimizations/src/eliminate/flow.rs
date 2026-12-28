@@ -113,7 +113,7 @@ fn collapse_flow(flow: ConvolutedFlow) -> Flow {
         .map(|(i, v)| (i.clone(), Rc::clone(v)))
         .collect();
     for (i, value) in flow.direct {
-        reaches(&i, value.clone(), &mut reversed_edges, &mut collapsed)
+        reaches(&i, value.clone(), &reversed_edges, &mut collapsed)
     }
     collapsed
 }
@@ -124,7 +124,7 @@ fn reaches(
     edges: &HashMap<Identifier, HashSet<Identifier>>,
     collapsed: &mut HashMap<Identifier, Rc<Value>>,
 ) {
-    let Some(neighbors) = edges.get(&ident) else {
+    let Some(neighbors) = edges.get(ident) else {
         return;
     };
     for neighbor in neighbors {
@@ -141,7 +141,7 @@ fn reaches(
             })
             .or_insert(Rc::clone(&value));
         if !already_visited {
-            reaches(&neighbor, Rc::clone(&value), edges, collapsed);
+            reaches(neighbor, Rc::clone(&value), edges, collapsed);
         }
     }
 }

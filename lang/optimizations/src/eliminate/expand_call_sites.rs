@@ -10,7 +10,7 @@ use replace_with::replace_with_or_abort;
 
 use crate::call_graph::CallGraph;
 
-pub fn expand_definitions(defs: &mut Vec<Def>, max_id: &mut usize) {
+pub fn expand_definitions(defs: &mut [Def], max_id: &mut usize) {
     let indices: HashMap<Identifier, usize> = defs
         .iter()
         .enumerate()
@@ -33,7 +33,7 @@ pub fn expand_definitions(defs: &mut Vec<Def>, max_id: &mut usize) {
                     .insert(def.name.clone(), (def.context.bindings.len(), extra_params));
                 let callers = &call_graph.callers[&def.name];
                 for caller in callers {
-                    callers_to_expand.insert(indices[&caller]);
+                    callers_to_expand.insert(indices[caller]);
                 }
             }
         }
@@ -64,7 +64,7 @@ fn free_vars(def: &mut Def) -> BTreeSet<ContextBinding> {
     def.body.typed_free_vars(&mut free_vars);
     free_vars
         .into_iter()
-        .filter(|var| !def.context.bindings.contains(&var))
+        .filter(|var| !def.context.bindings.contains(var))
         .collect()
 }
 
