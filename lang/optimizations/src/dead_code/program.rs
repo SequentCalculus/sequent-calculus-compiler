@@ -41,26 +41,39 @@ fn remove_dead_bindings(prog: &mut Prog) {
         while !remove_in.is_empty() {
             let mut next_round = BTreeSet::new();
             let mut new_dropped_params = HashMap::new();
-            for (i, def) in defs.iter_mut().enumerate().filter(|(i, _)| remove_in.contains(i)) {
+            for (i, def) in defs
+                .iter_mut()
+                .enumerate()
+                .filter(|(i, _)| remove_in.contains(i))
+            {
                 let mut free = HashSet::new();
-                replace_with_or_abort(&mut def.body, |body| body.remove_dead_bindings(&mut free, &params_to_drop));
+                replace_with_or_abort(&mut def.body, |body| {
+                    body.remove_dead_bindings(&mut free, &params_to_drop)
+                });
                 // We DO NOT drop parameters of main
                 if i == 0 {
                     continue;
                 }
-                let dead_positions: Vec<usize> = def.context.bindings.iter().enumerate()
-                    .filter_map(|(i, param)| (!free.contains(&param.var.id)).then_some(i)).collect();
-                def.context.bindings.retain(|param| free.contains(&param.var.id));
+                let dead_positions: Vec<usize> = def
+                    .context
+                    .bindings
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, param)| (!free.contains(&param.var.id)).then_some(i))
+                    .collect();
+                def.context
+                    .bindings
+                    .retain(|param| free.contains(&param.var.id));
                 if !dead_positions.is_empty() {
                     new_dropped_params.insert(def.name.clone(), dead_positions);
-                    let callers = &call_graph.callers[&def.name]; 
+                    let callers = &call_graph.callers[&def.name];
                     next_round.extend(callers.iter().map(|c| indices[c]));
                 }
             }
             params_to_drop = new_dropped_params;
             remove_in = next_round.into_iter().collect();
         }
-        
+
         defs
     });
 }
@@ -171,8 +184,13 @@ mod tests {
 
     #[test]
     fn dead_param_in_main_remains() {
-        let main = || def!(id!("main"), [bind!(id!("n", 1)), bind!(id!("m", 2))],
-            exit!(id!("n", 1)));
+        let main = || {
+            def!(
+                id!("main"),
+                [bind!(id!("n", 1)), bind!(id!("m", 2))],
+                exit!(id!("n", 1))
+            )
+        };
         let prog = || prog!([main()], [], 2);
         let mut actual = prog();
         remove_dead_code(&mut actual);
@@ -211,7 +229,9 @@ mod tests {
         let expected_f = def!(id!("f"), [bind!(id!("a", 4))],
             call!(id!("g"), [bind!(id!("a", 4))])
         );
-        let expected_g = def!(id!("g"), [bind!(id!("a", 7))],
+        let expected_g = def!(
+            id!("g"),
+            [bind!(id!("a", 7))],
             call!(id!("f"), [bind!(id!("a", 7))])
         );
         let expected = prog!([expected_main, expected_f, expected_g]);
