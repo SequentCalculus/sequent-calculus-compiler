@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use axcut::syntax::{
@@ -10,6 +10,12 @@ use replace_with::replace_with_or_abort;
 
 use crate::call_graph::CallGraph;
 
+#[derive(Default)]
+struct Expansion {
+    actual_size: usize,
+    extra_params: Vec<ContextBinding>,
+}
+
 pub fn expand_definitions(defs: &mut [Def], max_id: &mut usize) {
     let indices: HashMap<Identifier, usize> = defs
         .iter()
@@ -17,34 +23,20 @@ pub fn expand_definitions(defs: &mut [Def], max_id: &mut usize) {
         .map(|(i, def)| (def.name.clone(), i))
         .collect();
     let call_graph = CallGraph::new(defs);
-    let mut expand_now: HashSet<usize> = indices.values().cloned().collect();
-    let mut callers_to_expand: HashSet<usize> = HashSet::new();
-    while !expand_now.is_empty() {
-        let mut call_expansions: HashMap<Identifier, (usize, Vec<ContextBinding>)> = HashMap::new();
-        for (_, def) in defs
-            .iter_mut()
-            .enumerate()
-            .filter(|(i, _)| expand_now.contains(i))
-        {
-            let extra_params: Vec<ContextBinding> = free_vars(def).into_iter().collect();
-            if !extra_params.is_empty() {
-                def.context.bindings.extend(extra_params.clone());
-                call_expansions
-                    .insert(def.name.clone(), (def.context.bindings.len(), extra_params));
-                let callers = &call_graph.callers[&def.name];
-                for caller in callers {
-                    callers_to_expand.insert(indices[caller]);
-                }
-            }
+    let mut expand_now: BTreeSet<usize> = (0..defs.len()).collect();
+    let mut call_expansions: HashMap<Identifier, Expansion> = HashMap::new();
+    while let Some(i) = expand_now.pop_first() {
+        let def = &mut defs[i];
+        expand_call_sites(&mut def.body, &call_expansions);
+
+        let extra_params = free_vars(def);
+        if !extra_params.is_empty() {
+            def.context.bindings.extend(extra_params.iter().cloned());
+            let expansion = call_expansions.entry(def.name.clone()).or_default();
+            expansion.actual_size = def.context.bindings.len();
+            expansion.extra_params.extend(extra_params);
+            expand_now.extend(call_graph.callers[&def.name].iter().map(|c| indices[c]));
         }
-        for (_, def) in defs
-            .iter_mut()
-            .enumerate()
-            .filter(|(i, _)| callers_to_expand.contains(i))
-        {
-            expand_call_sites(&mut def.body, &call_expansions);
-        }
-        expand_now = std::mem::take(&mut callers_to_expand);
     }
 
     // We need to rename the parameters to reestablish global uniqueness
@@ -68,17 +60,18 @@ fn free_vars(def: &mut Def) -> BTreeSet<ContextBinding> {
         .collect()
 }
 
-fn expand_call_sites(
-    stmt: &mut Statement,
-    expanded_defs: &HashMap<Identifier, (usize, Vec<ContextBinding>)>,
-) {
+fn expand_call_sites(stmt: &mut Statement, expanded_defs: &HashMap<Identifier, Expansion>) {
     match stmt {
         Statement::Call(call) => {
-            if let Some((param_size, potential_extra)) = expanded_defs.get(&call.label) {
-                // Extra arguments this call site already passes from an earlier round.
-                let already_passed = call.args.bindings.len().saturating_sub(*param_size);
-                let actual_extra = potential_extra.iter().skip(already_passed);
-                call.args.bindings.extend(actual_extra.cloned());
+            if let Some(Expansion {
+                actual_size,
+                extra_params,
+            }) = expanded_defs.get(&call.label)
+            {
+                // The call may already pass some of the extra parameters from an earlier expansion
+                let missing = actual_size - call.args.bindings.len();
+                let missing_params = &extra_params[extra_params.len() - missing..];
+                call.args.bindings.extend_from_slice(missing_params);
             }
         }
         Statement::Substitute(substitute) => {
@@ -103,10 +96,7 @@ fn expand_call_sites(
     }
 }
 
-fn expand_clauses(
-    clauses: &mut [Clause],
-    expanded_defs: &HashMap<Identifier, (usize, Vec<ContextBinding>)>,
-) {
+fn expand_clauses(clauses: &mut [Clause], expanded_defs: &HashMap<Identifier, Expansion>) {
     for clause in clauses {
         expand_call_sites(Rc::make_mut(&mut clause.body), expanded_defs);
     }
