@@ -11,6 +11,9 @@ impl Eliminate for Switch {
         {
             let args = args.clone();
             let matching_clause = self.clauses.swap_remove(pos);
+            // Eliminating the clause and thus doing a substitution
+            // invalidates some of the flow information. The following
+            // for-loop allows us to recover later on
             for (binder, arg) in matching_clause.context.iter_vars().zip(&args) {
                 let value = state.value_of(arg).clone();
                 state.flow.insert(binder.clone(), value);

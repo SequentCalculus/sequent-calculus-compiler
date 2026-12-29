@@ -1,4 +1,4 @@
-mod expand_call_sites;
+mod expand_definitions;
 mod flow;
 mod lift;
 pub mod program;

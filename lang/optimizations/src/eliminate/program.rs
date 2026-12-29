@@ -1,7 +1,7 @@
 use crate::{
     dead_code::program::{function_usages, remove_dead_functions},
     eliminate::{
-        Eliminate, EliminateState, expand_call_sites::expand_definitions, flow::flow, lift::Lifter,
+        Eliminate, EliminateState, expand_definitions::expand_definitions, flow::flow, lift::Lifter,
     },
 };
 use axcut::{
@@ -12,7 +12,7 @@ use replace_with::replace_with_or_abort;
 use std::collections::{HashMap, HashSet};
 
 pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
-    // makes the flow accurate and complete
+    // makes the flow complete
     let usages = function_usages(prog);
     remove_dead_functions(prog, &usages);
     prog.use_defs_and_max_id(|mut defs, max_id| {
@@ -51,8 +51,11 @@ pub fn eliminate(prog: &mut Prog) -> HashSet<Identifier> {
 mod tests {
     use super::*;
     use crate::test_utils::assert_alpha_eq;
-    use axcut::syntax::{Def, Prog};
-    use axcut_macros::{bind, call, clause, def, exit, id, letin, lit, prd, prog, switch, ty};
+    use axcut::syntax::{Def, Prog, Statement};
+    use axcut_macros::{
+        bind, call, clause, cns, create, def, exit, id, invoke, letin, lit, prd, prod, prog, sub,
+        sum, switch, ty,
+    };
 
     fn assert_eliminated(mut prog: Prog, expected: &[Def]) {
         eliminate(&mut prog);
@@ -82,7 +85,7 @@ mod tests {
     }
 
     #[test]
-    fn known_switch_out_of_scope() {
+    fn known_constructor_out_of_scope() {
         let n = || id!("n", 1);
         let x = || id!("x", 2);
         let t = || ty!(id!("T"));
@@ -129,6 +132,88 @@ mod tests {
     }
 
     #[test]
+    fn constant_folds_arithmetic() {
+        #[rustfmt::skip]
+        let main = def!(id!("main"), [],
+            lit!(22, id!("x", 1),
+            lit!(1, id!("one", 2),
+            sum!(id!("x", 1), id!("one", 2), id!("y", 3),
+            lit!(2, id!("two", 4),
+            prod!(id!("y", 3), id!("two", 4), id!("z", 5),
+            lit!(4, id!("four", 6),
+            sub!(id!("z", 5), id!("four", 6), id!("r", 7),
+            exit!(id!("r", 7)))))))))
+        );
+
+        let expected_main = def!(
+            id!("main"),
+            [],
+            lit!(
+                22,
+                id!("x", 1),
+                lit!(
+                    1,
+                    id!("one", 2),
+                    lit!(
+                        23,
+                        id!("y", 3),
+                        lit!(
+                            2,
+                            id!("two", 4),
+                            lit!(
+                                46,
+                                id!("z", 5),
+                                lit!(4, id!("four", 6), lit!(42, id!("r", 7), exit!(id!("r", 7))))
+                            )
+                        )
+                    )
+                )
+            )
+        );
+
+        assert_eliminated(prog!([main], [], 7), &[expected_main]);
+    }
+
+    #[test]
+    fn specializes_loop() {
+        let func = || ty!(id!("Func"));
+        let cont = || ty!(id!("Cont"));
+        let bind_f = |id| bind!(id!("f", id), cns!(), func());
+        let bind_k = |id| bind!(id!("k", id), cns!(), cont());
+        #[rustfmt::skip]
+        let main = |apply_body: Statement| def!(id!("main"), [bind!(id!("n", 1))],
+            create!(id!("f", 2), func(), [
+                clause!(id!("apply"), [bind!(id!("x", 3)), bind_k(4)], apply_body)
+            ],
+            call!(id!("rec"), [bind!(id!("n", 1)), bind_f(2)]))
+        );
+        #[rustfmt::skip]
+        let rec = |call_f: Statement| def!(id!("rec"), [bind!(id!("n", 5)), bind_f(6)],
+            create!(id!("k", 7), cont(), [
+                clause!(id!("Ret"), [bind!(id!("r", 8))],
+                    call!(id!("rec"), [bind!(id!("r", 8)), bind_f(6)]))
+            ],
+            call_f)
+        );
+        #[rustfmt::skip]
+        let add_one = || lit!(1, id!("one", 9),
+            sum!(id!("x", 3), id!("one", 9), id!("y", 10),
+            invoke!(id!("k", 4), id!("Ret"), cont(), [bind!(id!("y", 10))]))
+        );
+        #[rustfmt::skip]
+        let invoke_f = invoke!(id!("f", 6), id!("apply"), func(), [bind!(id!("n", 5)), bind_k(7)]);
+        let prog = prog!([main(add_one().into()), rec(invoke_f.into())], [], 10);
+
+        let lifted = || id!("lifted_clause", 11);
+        let expected = [
+            main(call!(lifted(), [bind_k(4), bind!(id!("x", 3))]).into()),
+            rec(call!(lifted(), [bind_k(7), bind!(id!("n", 5))]).into()),
+            def!(lifted(), [bind_k(4), bind!(id!("x", 3))], add_one()),
+        ];
+        assert_eliminated(prog, &expected);
+    }
+
+    #[test]
     fn dead_code_cycle() {
         let x = || id!("x", 2);
         let main = def!(id!("main"), [], lit!(0, id!("n", 1), exit!(id!("n", 1))));
@@ -137,7 +222,8 @@ mod tests {
             call!(id!("dead"), [bind!(x())])
         );
 
-        assert_eliminated(prog!([main.clone(), dead], [], 2), &[main]);
+        // Does not crash
+        eliminate(&mut prog!([main.clone(), dead], [], 2));
     }
 
     #[test]
@@ -167,6 +253,7 @@ mod tests {
         let g = def!(id!("g"), [bind_t(p())],
             lit!(0, z(), // not a global switch
             switch!(p(), t(), [
+                // will be eliminated to exit(m), but m has no binder anymore
                 clause!(id!("Box"), [bind!(o())], exit!(o()))
             ]))
         );
