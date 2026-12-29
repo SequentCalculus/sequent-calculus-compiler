@@ -7,11 +7,7 @@ use printer::{Print, PrintCfg};
 
 use crate::uniquify_bound_vars::UniquifyBoundVars;
 
-/// Asserts that two lists of definitions are equal up to renaming of variable ids and label ids.
-/// Names of variables and labels still have to coincide, only their ids may differ.
-#[track_caller]
-pub fn assert_alpha_eq(actual: &[Def], expected: &[Def]) {
-    let (actual, expected) = (alpha_normalize(actual), alpha_normalize(expected));
+pub fn assert_eq_defs(actual: &[Def], expected: &[Def]) {
     let print = |defs: &[Def]| {
         let defs: Vec<_> = defs
             .iter()
@@ -25,6 +21,14 @@ pub fn assert_alpha_eq(actual: &[Def], expected: &[Def]) {
         print(&actual),
         print(&expected)
     );
+}
+
+/// Asserts that two lists of definitions are equal up to renaming of variable ids and label ids.
+/// Names of variables and labels still have to coincide, only their ids may differ.
+#[track_caller]
+pub fn assert_alpha_eq(actual: &[Def], expected: &[Def]) {
+    let (actual, expected) = (alpha_normalize(actual), alpha_normalize(expected));
+    assert_eq_defs(&actual, &expected)
 }
 
 /// Renames all variables of each definition to canonical ids (in order of binding), and all
