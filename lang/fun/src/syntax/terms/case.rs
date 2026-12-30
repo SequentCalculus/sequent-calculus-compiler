@@ -8,6 +8,7 @@ use printer::*;
 use crate::syntax::patterns::Pattern;
 use crate::syntax::*;
 use crate::traits::*;
+use crate::typing::coverage::check_case_coverage;
 use crate::typing::patterns::check_pattern;
 use crate::typing::*;
 
@@ -215,12 +216,11 @@ fn infer_scrutinee_type(
     }
 }
 
-/// Checks a pattern match against its expected result type.
+/// Checks a pattern match against its expected result type and checks exhaustiveness.
 ///
 /// Determines the scrutinee type and requires a declared data type.
 /// Checks clause heads in source order and checks each body against
 /// the same expected result type in its extended context.
-/// Coverage must be checked separately.
 impl Check for Case {
     fn check(
         mut self,
@@ -332,6 +332,23 @@ impl Check for Case {
         }
 
         self.clauses = new_clauses;
+
+        // Reject non-exhaustive matches after checking all clause heads and bodies.
+        let coverage_report = check_case_coverage(&self.clauses, &scrutinee_ty, symbol_table)?;
+        if let Some(witness) = &coverage_report.missing {
+            return Err(Error::NonExhaustiveMatch {
+                span: self.span,
+                witness: witness.print_to_string(None),
+            });
+        }
+
+        // Collect warnings for clauses made unreachable by preceding clauses.
+        for idx in coverage_report.redundant {
+            let clause_span = self.clauses[idx].span;
+            let redundant_warning = Warning::RedundantClause { span: clause_span };
+
+            symbol_table.warnings.push(redundant_warning);
+        }
 
         // Record the case's result type, which may differ from the scrutinee type.
         self.ty = Some(expected.clone());

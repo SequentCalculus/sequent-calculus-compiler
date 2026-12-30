@@ -22,6 +22,8 @@ pub struct CheckedProgram {
     pub codata_types: Vec<Codata>,
     /// Checked top-level functions
     pub defs: Vec<Def>,
+    /// Non-fatal diagnostics collected while checking this program.
+    pub warnings: Vec<Warning>,
 }
 
 impl Program {
@@ -125,6 +127,7 @@ impl Program {
             data_types,
             codata_types,
             defs,
+            warnings: symbol_table.warnings,
         })
     }
 

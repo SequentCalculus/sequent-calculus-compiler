@@ -114,6 +114,7 @@ mod compile_tests {
             defs: vec![],
             data_types: vec![],
             codata_types: vec![],
+            warnings: vec![],
         }
     }
 
@@ -122,6 +123,7 @@ mod compile_tests {
             defs: vec![example_def1(), example_def2()],
             data_types: vec![],
             codata_types: vec![],
+            warnings: vec![],
         }
     }
 

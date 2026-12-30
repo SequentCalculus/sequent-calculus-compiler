@@ -536,7 +536,7 @@ fn outer_wildcard_before_an_observation_path_is_not_reordered() {
         }",
     );
 
-    // Typing preserves source order; redundancy is checked separately.
+    // Typing preserves source order and collects redundancy warnings.
     assert_eq!(new.clauses.len(), 2);
     assert!(matches!(&new.clauses[0].head, Copattern::Wildcard { .. }));
     assert!(matches!(

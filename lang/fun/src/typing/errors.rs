@@ -260,4 +260,14 @@ pub enum Error {
         #[label]
         span: Option<SourceSpan>,
     },
+    /// A pattern or copattern match does not cover all cases
+    #[error("Non-exhaustive match. Missing case: {witness}")]
+    #[diagnostic(code("T-025"))]
+    NonExhaustiveMatch {
+        /// The source location
+        #[label]
+        span: SourceSpan,
+        /// Counter example for a missing clause
+        witness: String,
+    },
 }
