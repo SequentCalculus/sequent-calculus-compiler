@@ -9,6 +9,7 @@ use crate::syntax::copatterns::Copattern;
 use crate::syntax::*;
 use crate::traits::*;
 use crate::typing::copatterns;
+use crate::typing::coverage::check_new_coverage;
 use crate::typing::*;
 
 use std::collections::HashSet;
@@ -54,13 +55,12 @@ impl From<New> for Term {
     }
 }
 
-/// Checks a comatch against its expected codata type.
+/// Checks a comatch against its expected codata type and checks exhaustiveness.
 ///
 /// Checks clause heads in source order and extends the outer context
 /// with each head's bindings when checking its body.
 /// Each body's expected type is determined by the final observation -
 /// or, in case of a wildcard, by the source codata type.
-/// Coverage must be checked separately.
 impl Check for New {
     fn check(
         mut self,
@@ -118,6 +118,23 @@ impl Check for New {
         }
 
         self.clauses = new_clauses;
+
+        // Reject non-exhaustive comatches after checking all clause heads and bodies.
+        let coverage_report = check_new_coverage(&self.clauses, expected, symbol_table)?;
+        if let Some(witness) = &coverage_report.missing {
+            return Err(Error::NonExhaustiveMatch {
+                span: self.span,
+                witness: witness.print_to_string(None),
+            });
+        }
+
+        // Collect warnings for clauses made unreachable by preceding clauses.
+        for idx in coverage_report.redundant {
+            let clause_span = self.clauses[idx].span;
+            let redundant_warning = Warning::RedundantClause { span: clause_span };
+
+            symbol_table.warnings.push(redundant_warning);
+        }
 
         // The comatch has the input codata type shared by all clause heads.
         self.ty = Some(expected.clone());

@@ -11,7 +11,9 @@ pub mod coverage;
 pub mod errors;
 pub mod patterns;
 pub mod symbol_table;
+pub mod warnings;
 
 pub use check::{Check, check_args, check_equality};
 pub use errors::Error;
 pub use symbol_table::{SymbolTable, build_symbol_table};
+pub use warnings::Warning;

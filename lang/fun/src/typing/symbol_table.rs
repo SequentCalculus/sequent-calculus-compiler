@@ -14,6 +14,7 @@ use crate::syntax::{
 };
 
 use super::errors::Error;
+use super::warnings::Warning;
 use crate::parser::util::ToMiette;
 
 /// This struct defines the symbol table used during typechecking. It contains mappings from names
@@ -25,6 +26,8 @@ use crate::parser::util::ToMiette;
 /// - constructors of user-declared type templates with type parameters
 /// - destructors of user-declared type templates with type parameters
 /// - user-declared type templates with type parameters
+///
+/// It also collects non-fatal diagnostics during typechecking.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SymbolTable {
     /// Maps names of top-level [definitions][Def] to their signatures, i.e., their parameter list
@@ -50,6 +53,8 @@ pub struct SymbolTable {
     /// their [polarity](Polarity) determining whether they are data or codata, to their type
     /// parameters, and to their name of xtors.
     pub type_templates: HashMap<Name, (Polarity, TypeContext, Vec<Name>)>,
+    /// Non-fatal diagnostics collected during typechecking.
+    pub warnings: Vec<Warning>,
 }
 
 impl SymbolTable {
