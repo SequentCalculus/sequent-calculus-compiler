@@ -114,6 +114,13 @@ impl Driver {
 
         let parsed = self.parsed(path)?;
         let checked = parsed.check().map_err(DriverError::TypeError)?;
+
+        // Emit warnings only when computing a fresh checked program.
+        for warning in &checked.warnings {
+            let report = self.warning_to_report(warning.clone(), path);
+            eprintln!("{report:?}");
+        }
+
         self.checked.insert(path.clone(), checked.clone());
         Ok(checked)
     }
@@ -473,6 +480,17 @@ impl Driver {
         let content = self.source(path).expect("Couldn't find source file");
         let err: miette::Error = err.into();
         err.with_source_code(content)
+    }
+
+    /// Converts a typechecking warning to a report with the associated source code.
+    pub fn warning_to_report(
+        &mut self,
+        warning: fun::typing::Warning,
+        path: &PathBuf,
+    ) -> miette::Report {
+        let content = self.source(path).expect("Couldn't find source file");
+        let report = miette::Report::new(warning);
+        report.with_source_code(content)
     }
 
     /// This function deletes all files in the target directory.
