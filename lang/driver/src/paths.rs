@@ -8,6 +8,8 @@ use std::{
 /// Base path for benchmarks
 pub const BENCHMARKS_PATH: &str = "benchmarks/suite";
 
+pub const GENERATED_BENCHMARKS_PATH: &str = "benchmarks/generated";
+
 /// Base path for examples
 pub const EXAMPLES_PATH: &str = "examples";
 
