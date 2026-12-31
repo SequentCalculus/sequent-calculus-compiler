@@ -17,8 +17,8 @@ fn eval(op: &BinOp, fst: i64, snd: i64) -> Option<i64> {
 impl Eliminate for Op {
     type Target = Statement;
     fn eliminate(mut self, state: &mut EliminateState) -> Self::Target {
-        if let Lit(fst) = **state.value_of(&self.fst)
-            && let Lit(snd) = **state.value_of(&self.snd)
+        if let Lit(fst) = **state.value_of(self.fst.id)
+            && let Lit(snd) = **state.value_of(self.snd.id)
             && let Some(lit) = eval(&self.op, fst, snd)
         {
             let literal = Literal {
@@ -27,7 +27,7 @@ impl Eliminate for Op {
                 next: self.next,
                 free_vars_next: None,
             };
-            state.flow.insert(self.var, Rc::new(Lit(lit)));
+            state.flow.insert(self.var.id, Rc::new(Lit(lit)));
             return literal.eliminate(state).into();
         }
 

@@ -13,13 +13,13 @@ impl Eliminate for Call {
             return self.into();
         };
 
-        let scrutinee_ident = &self.args.bindings[info.scrutinee_pos].var;
-        let Xtor(xtor, xtor_args) = &**state.value_of(scrutinee_ident) else {
+        let scrutinee_id = self.args.bindings[info.scrutinee_pos].var.id;
+        let Xtor(xtor, xtor_args) = &**state.value_of(scrutinee_id) else {
             return self.into();
         };
 
         let Some(matching_clause) = info.clauses.iter().find(|c| c.xtor == *xtor) else {
-            return self.into();
+            unreachable!()
         };
 
         let param_ids = info.param_ids.clone().into_iter();

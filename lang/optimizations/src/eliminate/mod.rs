@@ -42,9 +42,9 @@ impl EliminateState {
             .collect()
     }
 
-    fn value_of(&self, ident: &Identifier) -> &Rc<Value> {
+    fn value_of(&self, id: ID) -> &Rc<Value> {
         self.flow
-            .get(ident)
-            .unwrap_or_else(|| panic!("No flow information for {:?}!!", ident))
+            .get(&id)
+            .unwrap_or_else(|| panic!("No flow information for ID {id}!!"))
     }
 }

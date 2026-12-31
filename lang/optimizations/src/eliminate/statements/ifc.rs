@@ -18,9 +18,9 @@ impl Eliminate for IfC {
     fn eliminate(mut self, state: &mut EliminateState) -> Self::Target {
         let snd = match &self.snd {
             None => &Lit(0),
-            Some(snd) => state.value_of(snd),
+            Some(snd) => state.value_of(snd.id),
         };
-        if let Lit(fst) = &**state.value_of(&self.fst)
+        if let Lit(fst) = &**state.value_of(self.fst.id)
             && let Lit(snd) = snd
         {
             let branch = if compare(self.sort, *fst, *snd) {

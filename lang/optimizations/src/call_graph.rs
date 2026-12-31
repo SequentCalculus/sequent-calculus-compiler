@@ -66,8 +66,8 @@ mod tests {
     use super::*;
     use axcut_macros::{bind, call, def, exit, id, lit};
 
-    fn set(ids: &[&str]) -> HashSet<Identifier> {
-        ids.iter()
+    fn set(idents: &[&str]) -> HashSet<Identifier> {
+        idents.iter()
             .map(|s| Identifier {
                 name: s.to_string(),
                 id: 0,
