@@ -10,9 +10,12 @@ use crate::{
     inline::program::{default_max_inline_size, inline, inline_bfs, inline_used_once},
 };
 
+mod call_graph;
 mod dead_code;
 mod eliminate;
 mod inline;
+mod uniquify_bound_vars;
+
 #[cfg(test)]
 mod test_utils;
 

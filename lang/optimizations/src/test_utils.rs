@@ -3,14 +3,32 @@
 use std::{collections::HashMap, rc::Rc};
 
 use axcut::syntax::{Def, ID, Identifier, Statement, names::fresh_identifier};
+use printer::{Print, PrintCfg};
 
-use crate::inline::uniquify_bound_vars::UniquifyBoundVars;
+use crate::uniquify_bound_vars::UniquifyBoundVars;
+
+pub fn assert_eq_defs(actual: &[Def], expected: &[Def]) {
+    let print = |defs: &[Def]| {
+        let defs: Vec<_> = defs
+            .iter()
+            .map(|def| def.print_to_string(Some(&PrintCfg::default())))
+            .collect();
+        defs.join("\n\n")
+    };
+    assert!(
+        actual == expected,
+        "actual:\n{}\n\nexpected:\n{}",
+        print(&actual),
+        print(&expected)
+    );
+}
 
 /// Asserts that two lists of definitions are equal up to renaming of variable ids and label ids.
 /// Names of variables and labels still have to coincide, only their ids may differ.
 #[track_caller]
 pub fn assert_alpha_eq(actual: &[Def], expected: &[Def]) {
-    assert_eq!(alpha_normalize(actual), alpha_normalize(expected));
+    let (actual, expected) = (alpha_normalize(actual), alpha_normalize(expected));
+    assert_eq_defs(&actual, &expected)
 }
 
 /// Renames all variables of each definition to canonical ids (in order of binding), and all
@@ -32,7 +50,7 @@ pub fn alpha_normalize(defs: &[Def]) -> Vec<Def> {
                 renaming.insert(var.id, fresh.clone());
                 *var = fresh;
             }
-            def.body = def.body.uniquify_bound_vars(&mut renaming, &mut max_id);
+            def.body = def.body.uniquify_bound_vars_and(&mut renaming, &mut max_id);
 
             normalize_label(&mut def.name);
             normalize_label_calls(&mut def.body, &mut normalize_label);

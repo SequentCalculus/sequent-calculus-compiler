@@ -17,3 +17,4 @@ replace_with = "0.1.8"
 
 [dev-dependencies]
 axcut_macros.workspace = true
+printer.workspace = true

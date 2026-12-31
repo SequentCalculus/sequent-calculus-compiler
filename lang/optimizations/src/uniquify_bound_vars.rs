@@ -8,7 +8,7 @@ use axcut::syntax::{ID, Identifier, Statement, names::fresh_identifier, statemen
 type Renaming = HashMap<ID, Identifier>;
 
 pub trait UniquifyBoundVars {
-    fn uniquify_bound_vars(self, renaming: &mut Renaming, max_id: &mut usize) -> Self;
+    fn uniquify_bound_vars_and(self, renaming: &mut Renaming, max_id: &mut usize) -> Self;
 }
 
 fn apply_renaming(to_rename: Vec<&mut Identifier>, renaming: &Renaming) {
@@ -37,28 +37,28 @@ fn fresh_binder(binder: &mut Identifier, renaming: &mut Renaming, max_id: &mut u
 }
 
 impl UniquifyBoundVars for Clause {
-    fn uniquify_bound_vars(mut self, renaming: &mut Renaming, max_id: &mut usize) -> Clause {
+    fn uniquify_bound_vars_and(mut self, renaming: &mut Renaming, max_id: &mut usize) -> Clause {
         for v in self.context.iter_vars_mut() {
             fresh_binder(v, renaming, max_id);
         }
-        self.body = self.body.uniquify_bound_vars(renaming, max_id);
+        self.body = self.body.uniquify_bound_vars_and(renaming, max_id);
         self
     }
 }
 
 impl UniquifyBoundVars for Statement {
-    fn uniquify_bound_vars(self, renaming: &mut Renaming, max_id: &mut usize) -> Statement {
+    fn uniquify_bound_vars_and(self, renaming: &mut Renaming, max_id: &mut usize) -> Statement {
         match self {
             Statement::Literal(mut lit) => {
                 fresh_binder(&mut lit.var, renaming, max_id);
-                lit.next = lit.next.uniquify_bound_vars(renaming, max_id);
+                lit.next = lit.next.uniquify_bound_vars_and(renaming, max_id);
                 lit.free_vars_next = rename_free_vars(lit.free_vars_next, renaming);
                 lit.into()
             }
             Statement::Let(mut l) => {
                 apply_renaming(l.args.iter_vars_mut().collect(), renaming);
                 fresh_binder(&mut l.var, renaming, max_id);
-                l.next = l.next.uniquify_bound_vars(renaming, max_id);
+                l.next = l.next.uniquify_bound_vars_and(renaming, max_id);
                 l.free_vars_next = rename_free_vars(l.free_vars_next, renaming);
                 l.into()
             }
@@ -76,8 +76,8 @@ impl UniquifyBoundVars for Statement {
                     uses.push(snd);
                 }
                 apply_renaming(uses, renaming);
-                i.thenc = i.thenc.uniquify_bound_vars(renaming, max_id);
-                i.elsec = i.elsec.uniquify_bound_vars(renaming, max_id);
+                i.thenc = i.thenc.uniquify_bound_vars_and(renaming, max_id);
+                i.elsec = i.elsec.uniquify_bound_vars_and(renaming, max_id);
                 i.into()
             }
             Statement::Invoke(mut inv) => {
@@ -88,13 +88,13 @@ impl UniquifyBoundVars for Statement {
             Statement::Op(mut o) => {
                 apply_renaming(vec![&mut o.fst, &mut o.snd], renaming);
                 fresh_binder(&mut o.var, renaming, max_id);
-                o.next = o.next.uniquify_bound_vars(renaming, max_id);
+                o.next = o.next.uniquify_bound_vars_and(renaming, max_id);
                 o.free_vars_next = rename_free_vars(o.free_vars_next, renaming);
                 o.into()
             }
             Statement::PrintI64(mut p) => {
                 apply_renaming(vec![&mut p.var], renaming);
-                p.next = p.next.uniquify_bound_vars(renaming, max_id);
+                p.next = p.next.uniquify_bound_vars_and(renaming, max_id);
                 p.free_vars_next = rename_free_vars(p.free_vars_next, renaming);
                 p.into()
             }
@@ -106,7 +106,7 @@ impl UniquifyBoundVars for Statement {
                 for (binding, _) in s.rearrange.iter_mut() {
                     fresh_binder(&mut binding.var, renaming, max_id);
                 }
-                s.next = s.next.uniquify_bound_vars(renaming, max_id);
+                s.next = s.next.uniquify_bound_vars_and(renaming, max_id);
                 s.into()
             }
             Statement::Create(mut c) => {
@@ -117,9 +117,9 @@ impl UniquifyBoundVars for Statement {
                 c.clauses = c
                     .clauses
                     .into_iter()
-                    .map(|cl| cl.uniquify_bound_vars(renaming, max_id))
+                    .map(|cl| cl.uniquify_bound_vars_and(renaming, max_id))
                     .collect();
-                c.next = c.next.uniquify_bound_vars(renaming, max_id);
+                c.next = c.next.uniquify_bound_vars_and(renaming, max_id);
                 c.free_vars_clauses = rename_free_vars(c.free_vars_clauses, renaming);
                 c.free_vars_next = rename_free_vars(c.free_vars_next, renaming);
                 c.into()
@@ -129,7 +129,7 @@ impl UniquifyBoundVars for Statement {
                 sw.clauses = sw
                     .clauses
                     .into_iter()
-                    .map(|cl| cl.uniquify_bound_vars(renaming, max_id))
+                    .map(|cl| cl.uniquify_bound_vars_and(renaming, max_id))
                     .collect();
                 sw.free_vars_clauses = rename_free_vars(sw.free_vars_clauses, renaming);
                 sw.into()
@@ -140,7 +140,7 @@ impl UniquifyBoundVars for Statement {
 }
 
 impl UniquifyBoundVars for Rc<Statement> {
-    fn uniquify_bound_vars(self, renaming: &mut Renaming, max_id: &mut usize) -> Rc<Statement> {
-        Rc::new(Rc::unwrap_or_clone(self).uniquify_bound_vars(renaming, max_id))
+    fn uniquify_bound_vars_and(self, renaming: &mut Renaming, max_id: &mut usize) -> Rc<Statement> {
+        Rc::new(Rc::unwrap_or_clone(self).uniquify_bound_vars_and(renaming, max_id))
     }
 }

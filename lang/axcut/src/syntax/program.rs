@@ -37,13 +37,15 @@ impl Prog {
 
     /// Calls `f` with the _owned_ definitions (and max_id) of the program.
     /// The result of `f` are the new definitons (and max_id) of the program.
-    pub fn use_defs_and_max_id<F>(&mut self, f: F)
+    pub fn use_defs_and_max_id<F, R>(&mut self, f: F) -> R
     where
-        F: FnOnce(Vec<Def>, ID) -> (Vec<Def>, ID),
+        F: FnOnce(Vec<Def>, ID) -> (R, Vec<Def>, ID),
     {
         let defs = std::mem::take(&mut self.defs);
         let max_id = self.max_id;
-        (self.defs, self.max_id) = f(defs, max_id);
+        let res;
+        (res, self.defs, self.max_id) = f(defs, max_id);
+        res
     }
 }
 
