@@ -3,7 +3,8 @@ use super::{end_to_end_tests::EndToEndTest, errors::Error};
 use driver::paths::{BENCHMARKS_PATH, EXAMPLES_PATH, GENERATED_BENCHMARKS_PATH};
 
 use std::{
-    fs::{self, read_dir, read_to_string}, path::PathBuf,
+    fs::{self, read_dir, read_to_string},
+    path::PathBuf,
 };
 
 pub struct AllTests {
@@ -30,7 +31,9 @@ pub fn load_all() -> Result<AllTests, Error> {
 }
 
 fn for_each_nested_dir<F>(path: &str, mut f: F) -> Result<(), Error>
-where F: FnMut(PathBuf) -> Result<(), Error> {
+where
+    F: FnMut(PathBuf) -> Result<(), Error>,
+{
     let tests_path = PathBuf::from(path);
     let dir_entries = fs::read_dir(&tests_path).map_err(|err| Error::read_dir(&tests_path, err))?;
     for entry in dir_entries {
