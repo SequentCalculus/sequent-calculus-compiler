@@ -1,0 +1,2 @@
+test_args = []
+expected = "10\n20\n20\n30\n95"
